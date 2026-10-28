@@ -6,3 +6,5 @@ export * from "./board/enumerate";
 export * from "./board/objective";
 export * from "./board/generate";
 export * from "./board/types";
+export * from "./level";
+export * from "./run";
