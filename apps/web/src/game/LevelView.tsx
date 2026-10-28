@@ -1,7 +1,35 @@
 "use client";
 
 import { useEffect } from "react";
-import { spell, type FoundWord, type LevelAction, type LevelState, type RejectReason } from "@wr/engine";
+import {
+  spellPattern,
+  type FoundWord,
+  type LevelAction,
+  type LevelState,
+  type RejectReason,
+  type Tile,
+  type TileMod,
+} from "@wr/engine";
+import { stepLabel } from "./Inventory";
+
+const MOD_STYLE: Record<TileMod, string> = {
+  gold: "border-amber-500 bg-amber-400/25",
+  glass: "border-cyan-400 bg-cyan-300/15 border-dashed",
+  wildcard: "border-violet-500 bg-violet-400/20",
+};
+
+const MOD_LABEL: Record<TileMod, string> = { gold: "gold", glass: "glass", wildcard: "wildcard" };
+
+function TileText({ tile }: { tile: Tile }) {
+  if (tile.mod !== "wildcard" || tile.wildIndex === undefined) return <>{tile.text}</>;
+  return (
+    <>
+      {tile.text.slice(0, tile.wildIndex)}
+      <span className="text-violet-500">?</span>
+      {tile.text.slice(tile.wildIndex + 1)}
+    </>
+  );
+}
 
 const REJECTION_TEXT: Record<RejectReason, string> = {
   empty: "Pick some tiles first.",
@@ -34,8 +62,8 @@ export function LevelView({ level, order, interactive, dispatch, shuffle }: Prop
     return () => window.removeEventListener("keydown", onKey);
   }, [dispatch, interactive]);
 
-  const { board, selected, score, targetScore, submissionsLeft, found, lastRejection } = level;
-  const preview = spell(board, selected);
+  const { board, selected, score, targetScore, submissionsLeft, found, lastRejection, broken, revealed } = level;
+  const preview = spellPattern(board, selected);
   const progress = Math.min(1, score / targetScore);
 
   return (
@@ -69,7 +97,7 @@ export function LevelView({ level, order, interactive, dispatch, shuffle }: Prop
         <div className="flex min-h-10 flex-wrap justify-center gap-1">
           {selected.map((id) => (
             <span key={id} className="rounded-md bg-accent px-2.5 py-1.5 text-lg font-semibold text-white">
-              {board.tiles[id]!.text}
+              <TileText tile={board.tiles[id]!} />
             </span>
           ))}
         </div>
@@ -92,20 +120,33 @@ export function LevelView({ level, order, interactive, dispatch, shuffle }: Prop
           const tile = board.tiles[id]!;
           const position = selected.indexOf(id);
           const isSelected = position >= 0;
+          const isBroken = broken.includes(id);
+          const isRevealed = revealed.includes(id);
+          const label = [
+            `Tile ${tile.text}`,
+            tile.mod && MOD_LABEL[tile.mod],
+            isBroken && "broken",
+            isRevealed && "starts a hidden word",
+            isSelected && `selected ${position + 1}`,
+          ]
+            .filter(Boolean)
+            .join(", ");
           return (
             <button
               key={id}
               onClick={() => dispatch(isSelected ? { type: "deselect-last" } : { type: "select", tileId: id })}
-              disabled={!interactive || (isSelected && position !== selected.length - 1)}
+              disabled={!interactive || isBroken || (isSelected && position !== selected.length - 1)}
               aria-pressed={isSelected}
-              aria-label={`Tile ${tile.text}${isSelected ? `, selected ${position + 1}` : ""}`}
-              className={`relative h-14 rounded-lg border text-lg font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-                isSelected
-                  ? "border-accent bg-accent-soft text-text"
-                  : "border-tile-border bg-tile hover:border-accent disabled:hover:border-tile-border"
-              }`}
+              aria-label={label}
+              className={`relative h-14 rounded-lg border-2 text-lg font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                isBroken
+                  ? "border-tile-border bg-surface-2 text-muted line-through opacity-40"
+                  : isSelected
+                    ? "border-accent bg-accent-soft text-text"
+                    : `${tile.mod ? MOD_STYLE[tile.mod] : "border-tile-border bg-tile"} hover:border-accent disabled:hover:border-tile-border`
+              } ${isRevealed && !isSelected ? "ring-2 ring-good ring-offset-2 ring-offset-bg" : ""}`}
             >
-              {tile.text}
+              <TileText tile={tile} />
               {isSelected && (
                 <span className="absolute right-1 top-0.5 text-[10px] font-bold text-accent">{position + 1}</span>
               )}
@@ -138,18 +179,26 @@ export function FoundList({ found }: { found: FoundWord[] }) {
     <section className="rounded-xl bg-surface p-4" aria-label="Words found">
       <h2 className="mb-2 text-xs uppercase tracking-wide text-muted">Found</h2>
       <ul className="flex flex-col gap-1">
-        {found.map((f) => (
-          <li key={f.word} className="flex justify-between tabular-nums">
-            <span className={f.isTarget ? "font-bold text-accent" : ""}>
-              {f.word} {f.isTarget && "★"}
-            </span>
-            <span className="text-muted">
-              ({f.score.base}
-              {f.score.bonus > 0 && ` + ${f.score.bonus}`}) × {f.score.multiplier} ={" "}
-              <span className="font-semibold text-text">{f.score.total}</span>
-            </span>
-          </li>
-        ))}
+        {found.map((f) => {
+          const extras = f.score.steps.filter((s) => s.source !== "tiles");
+          return (
+            <li key={f.word} className="tabular-nums">
+              <div className="flex justify-between">
+                <span className={f.isTarget ? "font-bold text-accent" : ""}>
+                  {f.word} {f.isTarget && "★"}
+                </span>
+                <span className="text-muted">
+                  ({f.score.base}
+                  {f.score.bonus > 0 && ` + ${f.score.bonus}`}) × {f.score.multiplier} ={" "}
+                  <span className="font-semibold text-text">{f.score.total}</span>
+                </span>
+              </div>
+              {extras.length > 0 && (
+                <div className="text-right text-xs text-muted">{extras.map(stepLabel).join(" · ")}</div>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </section>
   );

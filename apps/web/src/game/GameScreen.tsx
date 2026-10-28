@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import {
   LEVEL_KINDS,
   levelKind,
@@ -10,7 +10,9 @@ import {
   type LevelState,
   type RunState,
 } from "@wr/engine";
+import { ConsumableBar, RelicBar } from "./Inventory";
 import { ActionButton, FoundList, LevelView } from "./LevelView";
+import { ShopView } from "./ShopView";
 import { useGame } from "./store";
 
 const KIND_LABEL: Record<LevelKind, string> = { small: "Small", big: "Big", boss: "Boss" };
@@ -18,6 +20,11 @@ const KIND_LABEL: Record<LevelKind, string> = { small: "Small", big: "Big", boss
 export function GameScreen() {
   const { status, error, run, order, load, startRun, quitRun, act, shuffle } = useGame();
   const dispatch = useCallback((action: LevelAction) => act({ type: "level", action }), [act]);
+  const lastWord = run?.level.found.at(-1);
+  const triggered = useMemo(
+    () => new Set(lastWord?.score.steps.map((s) => s.source) ?? []),
+    [lastWord],
+  );
 
   useEffect(() => {
     void load();
@@ -30,20 +37,37 @@ export function GameScreen() {
   return (
     <main className="mx-auto flex max-w-xl flex-col gap-4 px-4 py-6">
       <RunHeader run={run} onQuit={quitRun} />
-      {/* End-of-level panels sit above the board so they're on screen on phones. */}
-      {run.phase === "cleared" && <ClearedPanel run={run} onContinue={() => act({ type: "continue" })} />}
-      {(run.phase === "won" || run.phase === "lost") && (
-        <RunSummaryPanel run={run} onNewRun={startRun} onHome={quitRun} />
+      {run.phase === "shop" ? (
+        <ShopView run={run} act={act} />
+      ) : (
+        <>
+          <RelicBar
+            relics={run.relics}
+            slots={run.config.shop.relicSlots}
+            triggered={triggered}
+            triggerKey={run.level.found.length}
+          />
+          {/* End-of-level panels sit above the board so they're on screen on phones. */}
+          {run.phase === "cleared" && <ClearedPanel run={run} onContinue={() => act({ type: "continue" })} />}
+          {(run.phase === "won" || run.phase === "lost") && (
+            <RunSummaryPanel run={run} onNewRun={startRun} onHome={quitRun} />
+          )}
+          <LevelView
+            level={run.level}
+            order={order}
+            interactive={run.phase === "level"}
+            dispatch={dispatch}
+            shuffle={shuffle}
+          />
+          <ConsumableBar
+            items={run.consumables}
+            slots={run.config.shop.consumableSlots}
+            onUse={run.phase === "level" ? (index) => act({ type: "use-consumable", index }) : undefined}
+          />
+          <FoundList found={run.level.found} />
+          <DebugPanel run={run} />
+        </>
       )}
-      <LevelView
-        level={run.level}
-        order={order}
-        interactive={run.phase === "level"}
-        dispatch={dispatch}
-        shuffle={shuffle}
-      />
-      <FoundList found={run.level.found} />
-      <DebugPanel run={run} />
     </main>
   );
 }
@@ -76,7 +100,9 @@ function RunHeader({ run, onQuit }: { run: RunState; onQuit(): void }) {
           Round {run.round + 1} / {run.config.rounds}
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-xl font-bold">{KIND_LABEL[kind]} level</span>
+          <span className="text-xl font-bold">
+            {run.phase === "shop" ? `${KIND_LABEL[kind]} level cleared` : `${KIND_LABEL[kind]} level`}
+          </span>
           <span className="flex gap-1" aria-hidden>
             {LEVEL_KINDS.map((k, i) => (
               <span
@@ -118,13 +144,19 @@ function ClearedPanel({ run, onContinue }: { run: RunState; onContinue(): void }
         <dd>◎ {reward.submissionsLeft}</dd>
         <dt>Overkill</dt>
         <dd>◎ {reward.overkill}</dd>
+        {reward.relics > 0 && (
+          <>
+            <dt>Relics</dt>
+            <dd>◎ {reward.relics}</dd>
+          </>
+        )}
         <dt className="border-t border-tile-border pt-1 font-semibold">Earned</dt>
         <dd className="border-t border-tile-border pt-1 font-semibold">◎ {reward.total}</dd>
       </dl>
       <HiddenWords level={run.level} />
       <div className="mt-3 flex justify-center">
         <ActionButton onClick={onContinue} primary>
-          {isFinal ? "Finish run" : "Continue"}
+          {isFinal ? "Finish run" : "Go to shop"}
         </ActionButton>
       </div>
     </section>

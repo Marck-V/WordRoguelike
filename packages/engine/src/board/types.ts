@@ -4,9 +4,14 @@ export interface TargetEntry {
   splits: string[][];
 }
 
+export type TileMod = "gold" | "glass" | "wildcard";
+
 export interface Tile {
   id: number;
   text: string;
+  mod?: TileMod;
+  /** For wildcard tiles: the letter position that matches any letter. */
+  wildIndex?: number;
 }
 
 export interface BoardWord {

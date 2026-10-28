@@ -8,3 +8,6 @@ export * from "./board/generate";
 export * from "./board/types";
 export * from "./level";
 export * from "./run";
+export * from "./relics";
+export * from "./items";
+export * from "./shop";

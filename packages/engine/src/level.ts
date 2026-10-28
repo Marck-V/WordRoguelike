@@ -3,11 +3,13 @@
 // in saves, and on a server replaying an action log.
 import type { Dictionary } from "./dictionary";
 import type { Board } from "./board/types";
+import { GLASS_BONUS } from "./items";
+import { getRelic, type WordContext } from "./relics";
 
 export interface ScoringConfig {
   /** Base points indexed by tile count (index 0 unused). */
   basePoints: number[];
-  /** Bonus base points for spelling a hidden target with its own tiles. */
+  /** Bonus points for spelling a hidden target with its own tiles. */
   targetBonus: number;
 }
 
@@ -29,11 +31,21 @@ export const DEFAULT_LEVEL_CONFIG: LevelConfig = {
   scoring: DEFAULT_SCORING,
 };
 
+export type ScoreStepKind = "base" | "baseTimes" | "bonus" | "mult" | "multTimes";
+
+/** One line of a score breakdown. `source` is "tiles", "gold", "glass", "hidden" or a relic id. */
+export interface ScoreStep {
+  source: string;
+  kind: ScoreStepKind;
+  value: number;
+}
+
 export interface ScoreBreakdown {
   base: number;
   bonus: number;
   multiplier: number;
   total: number;
+  steps: ScoreStep[];
 }
 
 export interface FoundWord {
@@ -50,11 +62,20 @@ export type RejectReason = "empty" | "not-a-word" | "already-found" | "level-ove
 export interface LevelState {
   board: Board;
   config: LevelConfig;
+  /** Relic ids in slot order, fixed for the level. */
+  relics: string[];
+  relicMemory: Record<string, number>;
   targetScore: number;
   score: number;
   submissionsLeft: number;
   found: FoundWord[];
   selected: number[];
+  /** Glass tiles that have been used up. */
+  broken: number[];
+  /** Tiles highlighted by the Reveal consumable. */
+  revealed: number[];
+  /** Board rerolls used this level. */
+  rerolls: number;
   status: LevelStatus;
   /** Why the most recent submit was rejected, if it was. */
   lastRejection: RejectReason | null;
@@ -69,39 +90,157 @@ export type LevelAction =
 const sameTiles = (a: readonly number[], b: readonly number[]) =>
   a.length === b.length && a.every((t, i) => t === b[i]);
 
-export function scoreWord(board: Board, tileIds: readonly number[], scoring: ScoringConfig): ScoreBreakdown {
-  const base = scoring.basePoints[tileIds.length] ?? 0;
-  const isTarget = board.targets.some((t) => sameTiles(t.tileIds, tileIds));
-  const bonus = isTarget ? scoring.targetBonus : 0;
-  const multiplier = 1;
-  return { base, bonus, multiplier, total: (base + bonus) * multiplier };
+const isTargetPath = (board: Board, tileIds: readonly number[]) =>
+  board.targets.some((t) => sameTiles(t.tileIds, tileIds));
+
+/** Score without relics or tile mods; used to set level targets. */
+export function baseWordScore(board: Board, tileIds: readonly number[], scoring: ScoringConfig): number {
+  return (scoring.basePoints[tileIds.length] ?? 0) + (isTargetPath(board, tileIds) ? scoring.targetBonus : 0);
 }
 
-/** Best total from `submissions` distinct words, using each word's best tile path. */
+/** Best plain total from `submissions` distinct words, using each word's best tile path. */
 export function bestPossibleScore(board: Board, submissions: number, scoring: ScoringConfig): number {
   const best = board.words
-    .map((w) => Math.max(...w.paths.map((p) => scoreWord(board, p, scoring).total)))
+    .map((w) => Math.max(...w.paths.map((p) => baseWordScore(board, p, scoring))))
     .sort((a, b) => b - a);
   return best.slice(0, submissions).reduce((a, b) => a + b, 0);
 }
 
-export function createLevel(board: Board, config: LevelConfig = DEFAULT_LEVEL_CONFIG): LevelState {
+/**
+ * Full score for a word: tile count base, tile mods, hidden-word bonus, then
+ * relic effects in phase order (baseTimes, bonus, mult, multTimes), each phase
+ * in relic slot order.
+ */
+export function scoreWord(
+  level: LevelState,
+  tileIds: readonly number[],
+  word: string,
+): { score: ScoreBreakdown; memory: Record<string, number> } {
+  const { board, config } = level;
+  const tiles = board.tiles;
+  const steps: ScoreStep[] = [];
+  const isTarget = isTargetPath(board, tileIds);
+
+  let base = config.scoring.basePoints[tileIds.length] ?? 0;
+  steps.push({ source: "tiles", kind: "base", value: base });
+  let bonus = 0;
+  let mult = 1;
+
+  for (const id of tileIds) {
+    if (tiles[id]!.mod === "gold") {
+      base *= 2;
+      steps.push({ source: "gold", kind: "baseTimes", value: 2 });
+    }
+  }
+  if (isTarget) {
+    bonus += config.scoring.targetBonus;
+    steps.push({ source: "hidden", kind: "bonus", value: config.scoring.targetBonus });
+  }
+  for (const id of tileIds) {
+    if (tiles[id]!.mod === "glass") {
+      bonus += GLASS_BONUS;
+      steps.push({ source: "glass", kind: "bonus", value: GLASS_BONUS });
+    }
+  }
+
+  const targetOwners = new Set<number>();
+  for (const id of tileIds) {
+    const owner = board.targets.findIndex((t) => t.tileIds.includes(id));
+    if (owner >= 0) targetOwners.add(owner);
+  }
+
+  const memory = { ...level.relicMemory };
+  const effects = level.relics.flatMap((id) => {
+    const hook = getRelic(id).onWordScored;
+    if (!hook) return [];
+    const ctx: WordContext = {
+      word,
+      tileIds,
+      tiles,
+      isTarget,
+      targetsTouched: targetOwners.size,
+      wordsScored: level.found.length,
+      memory: memory[id] ?? 0,
+    };
+    const effect = hook(ctx);
+    if (!effect) return [];
+    if (effect.memory !== undefined) memory[id] = effect.memory;
+    return [{ id, effect }];
+  });
+
+  for (const { id, effect } of effects) {
+    if (effect.baseTimes) {
+      base *= effect.baseTimes;
+      steps.push({ source: id, kind: "baseTimes", value: effect.baseTimes });
+    }
+  }
+  for (const { id, effect } of effects) {
+    if (effect.bonus) {
+      bonus += effect.bonus;
+      steps.push({ source: id, kind: "bonus", value: effect.bonus });
+    }
+  }
+  for (const { id, effect } of effects) {
+    if (effect.mult) {
+      mult += effect.mult;
+      steps.push({ source: id, kind: "mult", value: effect.mult });
+    }
+  }
+  for (const { id, effect } of effects) {
+    if (effect.multTimes) {
+      mult *= effect.multTimes;
+      steps.push({ source: id, kind: "multTimes", value: effect.multTimes });
+    }
+  }
+
+  return {
+    score: { base, bonus, multiplier: mult, total: Math.round((base + bonus) * mult), steps },
+    memory,
+  };
+}
+
+export function createLevel(board: Board, config: LevelConfig = DEFAULT_LEVEL_CONFIG, relics: string[] = []): LevelState {
   const best = bestPossibleScore(board, config.submissions, config.scoring);
+  const extraSubmissions = relics.reduce((n, id) => n + (getRelic(id).onLevelStart?.().submissions ?? 0), 0);
   return {
     board,
     config,
+    relics,
+    relicMemory: {},
     targetScore: Math.max(1, Math.round(best * config.targetShare)),
     score: 0,
-    submissionsLeft: config.submissions,
+    submissionsLeft: config.submissions + extraSubmissions,
     found: [],
     selected: [],
+    broken: [],
+    revealed: [],
+    rerolls: 0,
     status: "playing",
     lastRejection: null,
   };
 }
 
-export const spell = (board: Board, tileIds: readonly number[]) =>
-  tileIds.map((id) => board.tiles[id]!.text).join("");
+/** The selected tiles spelled out, with "?" at wildcard positions. */
+export function spellPattern(board: Board, tileIds: readonly number[]): string {
+  return tileIds
+    .map((id) => {
+      const tile = board.tiles[id]!;
+      if (tile.mod !== "wildcard" || tile.wildIndex === undefined) return tile.text;
+      return tile.text.slice(0, tile.wildIndex) + "?" + tile.text.slice(tile.wildIndex + 1);
+    })
+    .join("");
+}
+
+/** First accepted word matching the pattern, trying "?" as a..z in order. */
+export function resolveWord(pattern: string, dict: Dictionary, skip: ReadonlySet<string> = new Set()): string | null {
+  const wild = pattern.indexOf("?");
+  if (wild < 0) return dict.accept.has(pattern) && !skip.has(pattern) ? pattern : null;
+  for (let c = 97; c <= 122; c++) {
+    const found = resolveWord(pattern.slice(0, wild) + String.fromCharCode(c) + pattern.slice(wild + 1), dict, skip);
+    if (found) return found;
+  }
+  return null;
+}
 
 export function levelReducer(state: LevelState, action: LevelAction, dict: Dictionary): LevelState {
   if (state.status !== "playing") {
@@ -112,7 +251,12 @@ export function levelReducer(state: LevelState, action: LevelAction, dict: Dicti
   switch (action.type) {
     case "select": {
       const { tileId } = action;
-      if (!state.board.tiles[tileId] || state.selected.includes(tileId) || state.selected.length >= maxTiles) {
+      if (
+        !state.board.tiles[tileId] ||
+        state.broken.includes(tileId) ||
+        state.selected.includes(tileId) ||
+        state.selected.length >= maxTiles
+      ) {
         return state;
       }
       return { ...state, selected: [...state.selected, tileId], lastRejection: null };
@@ -124,16 +268,22 @@ export function levelReducer(state: LevelState, action: LevelAction, dict: Dicti
     case "submit": {
       // Rejected submissions keep the selection and cost nothing.
       if (state.selected.length === 0) return { ...state, lastRejection: "empty" };
-      const word = spell(state.board, state.selected);
-      if (!dict.accept.has(word)) return { ...state, lastRejection: "not-a-word" };
-      if (state.found.some((f) => f.word === word)) return { ...state, lastRejection: "already-found" };
+      const pattern = spellPattern(state.board, state.selected);
+      const foundWords = new Set(state.found.map((f) => f.word));
+      // A wildcard skips words already found, so it can still make a new one.
+      const word = resolveWord(pattern, dict, foundWords);
+      if (!word) {
+        const repeat = resolveWord(pattern, dict) !== null;
+        return { ...state, lastRejection: repeat ? "already-found" : "not-a-word" };
+      }
 
-      const score = scoreWord(state.board, state.selected, state.config.scoring);
-      const isTarget = score.bonus > 0;
+      const { score, memory } = scoreWord(state, state.selected, word);
+      const isTarget = isTargetPath(state.board, state.selected);
       const total = state.score + score.total;
       const submissionsLeft = state.submissionsLeft - 1;
       const status: LevelStatus =
         total >= state.targetScore ? "won" : submissionsLeft === 0 ? "lost" : "playing";
+      const glass = state.selected.filter((id) => state.board.tiles[id]!.mod === "glass");
 
       return {
         ...state,
@@ -141,6 +291,8 @@ export function levelReducer(state: LevelState, action: LevelAction, dict: Dicti
         submissionsLeft,
         found: [...state.found, { word, tileIds: state.selected, isTarget, score }],
         selected: [],
+        broken: [...state.broken, ...glass],
+        relicMemory: memory,
         status,
         lastRejection: null,
       };
