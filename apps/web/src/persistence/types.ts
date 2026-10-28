@@ -51,10 +51,12 @@ export const EMPTY_STATS: Stats = {
 export interface Settings {
   /** Off removes the countdown on time-limit bosses (accessibility). */
   bossTimeLimits: boolean;
+  sound: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   bossTimeLimits: true,
+  sound: true,
 };
 
 export interface Unlock {

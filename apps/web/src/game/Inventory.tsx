@@ -50,14 +50,15 @@ interface RelicBarProps {
 
 export function RelicBar({ relics, slots, triggered, triggerKey, onSell, sellPrice }: RelicBarProps) {
   return (
-    <section aria-label="Relics" className="flex flex-wrap gap-2">
+    // In play, all slots fit one row even on a 375px phone; in the shop, Sell buttons need room to wrap.
+    <section aria-label="Relics" className={onSell ? "flex flex-wrap gap-2" : "grid grid-cols-5 gap-1.5"}>
       {Array.from({ length: slots }, (_, i) => {
         const id = relics[i];
         if (!id) {
           return (
             <div
               key={`empty-${i}`}
-              className="h-9 min-w-16 flex-1 rounded-lg border border-dashed border-tile-border"
+              className={`h-9 rounded-lg ${onSell ? "min-w-16 flex-1" : "min-w-0"} border border-dashed border-tile-border`}
               aria-label="Empty relic slot"
             />
           );
@@ -68,7 +69,7 @@ export function RelicBar({ relics, slots, triggered, triggerKey, onSell, sellPri
           <div
             key={fired ? `${id}-${triggerKey}` : id}
             title={relic.description}
-            className={`group relative flex min-w-16 flex-1 items-center justify-center rounded-lg border-2 bg-surface px-2 py-1.5 text-center text-xs font-semibold ${
+            className={`group relative flex items-center justify-center rounded-lg border-2 bg-surface px-1.5 py-1.5 text-center text-[11px] leading-tight font-semibold ${onSell ? "min-w-16 flex-1" : "min-w-0"} ${
               RARITY_STYLE[relic.rarity]
             } ${fired ? "animate-relic-pop ring-2 ring-accent" : ""}`}
           >

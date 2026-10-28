@@ -84,7 +84,7 @@ describe("save files", () => {
     ...EMPTY_SAVE,
     history: [record()],
     stats: applyRunToStats(EMPTY_STATS, record()),
-    settings: { bossTimeLimits: false },
+    settings: { bossTimeLimits: false, sound: false },
     unlocks: [{ relicId: "gerund", unlockedAt: 3 }],
     activeRun: { run: createRun(ctx, "export-run"), startedAt: 1, levelElapsedMs: 500, dictVersion: "v" },
   };
@@ -141,7 +141,7 @@ describe("IndexedDB storage", () => {
 
   it("stores settings and unlocks, and replaceSave overwrites everything", async () => {
     const db = await freshDb();
-    await putSettings(db, { bossTimeLimits: false });
+    await putSettings(db, { bossTimeLimits: false, sound: true });
     await addUnlocks(db, [{ relicId: "gerund", unlockedAt: 1 }]);
     await finishRun(db, record(), EMPTY_STATS);
     let save = await loadSave(db);

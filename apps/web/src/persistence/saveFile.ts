@@ -97,8 +97,9 @@ export function parseSaveFile(text: string): ParseResult {
   }
 
   const settings = { ...DEFAULT_SETTINGS };
-  if (isObject(raw.settings) && typeof raw.settings.bossTimeLimits === "boolean") {
-    settings.bossTimeLimits = raw.settings.bossTimeLimits;
+  if (isObject(raw.settings)) {
+    if (typeof raw.settings.bossTimeLimits === "boolean") settings.bossTimeLimits = raw.settings.bossTimeLimits;
+    if (typeof raw.settings.sound === "boolean") settings.sound = raw.settings.sound;
   }
 
   const unlocks = Array.isArray(raw.unlocks)

@@ -181,6 +181,22 @@ function SettingsView({ onBack }: { onBack(): void }) {
       <Header title="Settings" onBack={onBack} />
 
       <section className="flex flex-col gap-3 rounded-xl bg-surface p-4">
+        <h2 className="text-xs uppercase tracking-wide text-muted">Sound</h2>
+        <label className="flex items-start justify-between gap-4">
+          <span>
+            <span className="font-medium">Sound effects</span>
+            <span className="block text-sm text-muted">Also available as the speaker button during a run.</span>
+          </span>
+          <input
+            type="checkbox"
+            className="mt-1 h-5 w-5 accent-[var(--accent)]"
+            checked={save.settings.sound}
+            onChange={(e) => updateSettings({ sound: e.target.checked })}
+          />
+        </label>
+      </section>
+
+      <section className="flex flex-col gap-3 rounded-xl bg-surface p-4">
         <h2 className="text-xs uppercase tracking-wide text-muted">Accessibility</h2>
         <label className="flex items-start justify-between gap-4">
           <span>

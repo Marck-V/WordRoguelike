@@ -11,22 +11,35 @@ import {
   type LevelState,
   type RunState,
 } from "@wr/engine";
+import { motion, MotionConfig } from "motion/react";
 import { Home } from "./Home";
 import { ConsumableBar, RelicBar } from "./Inventory";
 import { ActionButton, FoundList, LevelView } from "./LevelView";
 import { ShopView } from "./ShopView";
 import { useGame } from "./store";
+import { useRunSounds } from "./useRunSounds";
 
 const KIND_LABEL: Record<LevelKind, string> = { small: "Small", big: "Big", boss: "Boss" };
 
 export function GameScreen() {
+  return (
+    // Respects the OS "reduce motion" setting for every animation below.
+    <MotionConfig reducedMotion="user">
+      <Game />
+    </MotionConfig>
+  );
+}
+
+function Game() {
   const { status, error, run, order, load, startRun, goHome, act, shuffle } = useGame();
+  const soundOn = useGame((s) => s.save.settings.sound);
   const dispatch = useCallback((action: LevelAction) => act({ type: "level", action }), [act]);
   const lastWord = run?.level.found.at(-1);
   const triggered = useMemo(
     () => new Set(lastWord?.score.steps.map((s) => s.source) ?? []),
     [lastWord],
   );
+  useRunSounds(run, soundOn);
 
   useEffect(() => {
     void load();
@@ -37,7 +50,7 @@ export function GameScreen() {
   if (!run) return <Home />;
 
   return (
-    <main className="mx-auto flex max-w-xl flex-col gap-4 px-4 py-6">
+    <main className="mx-auto flex max-w-xl flex-col gap-4 px-4 pt-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
       <RunHeader run={run} onHome={goHome} />
       {run.phase === "shop" ? (
         <ShopView run={run} act={act} />
@@ -103,6 +116,7 @@ function RunHeader({ run, onHome }: { run: RunState; onHome(): void }) {
         <span className="rounded-lg bg-surface px-3 py-1.5 font-semibold tabular-nums" aria-label="Coins">
           ◎ {run.currency}
         </span>
+        <MuteButton />
         <button
           onClick={onHome}
           className="text-sm text-muted underline-offset-2 hover:underline"
@@ -114,6 +128,29 @@ function RunHeader({ run, onHome }: { run: RunState; onHome(): void }) {
     </header>
   );
 }
+
+function MuteButton() {
+  const sound = useGame((s) => s.save.settings.sound);
+  const updateSettings = useGame((s) => s.updateSettings);
+  return (
+    <button
+      onClick={() => updateSettings({ sound: !sound })}
+      aria-pressed={!sound}
+      aria-label={sound ? "Mute sound" : "Unmute sound"}
+      title={sound ? "Mute sound" : "Unmute sound"}
+      className="grid h-9 w-9 place-items-center rounded-lg bg-surface text-base"
+    >
+      {sound ? "🔊" : "🔇"}
+    </button>
+  );
+}
+
+/** End-of-level panels pop in so the result is noticed. */
+const panelMotion = {
+  initial: { opacity: 0, scale: 0.94, y: -8 },
+  animate: { opacity: 1, scale: 1, y: 0 },
+  transition: { type: "spring" as const, stiffness: 260, damping: 22 },
+};
 
 function BossBanner({ run }: { run: RunState }) {
   const boss = getBoss(run.level.boss!);
@@ -165,7 +202,7 @@ function ClearedPanel({ run, onContinue }: { run: RunState; onContinue(): void }
   const reward = result.reward!;
   const isFinal = run.round === run.config.rounds - 1 && run.kindIndex === LEVEL_KINDS.length - 1;
   return (
-    <section className="rounded-xl bg-good/15 p-4" role="status">
+    <motion.section {...panelMotion} className="rounded-xl bg-good/15 p-4" role="status">
       <div className="text-center text-lg font-bold">{KIND_LABEL[result.kind]} level cleared!</div>
       <div className="mt-1 text-center text-sm text-muted">
         {result.score} / {result.targetScore} points
@@ -192,7 +229,7 @@ function ClearedPanel({ run, onContinue }: { run: RunState; onContinue(): void }
           {isFinal ? "Finish run" : "Go to shop"}
         </ActionButton>
       </div>
-    </section>
+    </motion.section>
   );
 }
 
@@ -200,7 +237,7 @@ function RunSummaryPanel({ run, onNewRun, onHome }: { run: RunState; onNewRun():
   const summary = summarizeRun(run);
   const won = run.phase === "won";
   return (
-    <section className={`rounded-xl p-4 ${won ? "bg-good/15" : "bg-bad/15"}`} role="status">
+    <motion.section {...panelMotion} className={`rounded-xl p-4 ${won ? "bg-good/15" : "bg-bad/15"}`} role="status">
       <div className="text-center text-lg font-bold">{won ? "Run complete!" : "Run over"}</div>
       {!won && (
         <div className="mt-1 text-center text-sm text-muted">
@@ -229,7 +266,7 @@ function RunSummaryPanel({ run, onNewRun, onHome }: { run: RunState; onNewRun():
           New run
         </ActionButton>
       </div>
-    </section>
+    </motion.section>
   );
 }
 
