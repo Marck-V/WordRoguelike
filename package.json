@@ -1,0 +1,20 @@
+{
+  "name": "word-roguelike",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "words:build": "npm run build -w @wr/words",
+    "board:report": "npm run report -w @wr/engine",
+    "test": "vitest run",
+    "typecheck": "tsc -p packages/engine && tsc -p packages/words"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vitest": "^5.0.5"
+  }
+}

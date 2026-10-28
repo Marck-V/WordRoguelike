@@ -1,0 +1,10 @@
+{
+  "name": "@wr/engine",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "scripts": {
+    "report": "tsx scripts/board-report.ts"
+  }
+}
