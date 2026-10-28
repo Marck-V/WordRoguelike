@@ -5,6 +5,7 @@
 import type { Dictionary } from "./dictionary";
 import { generateBoard } from "./board/generate";
 import type { TargetEntry } from "./board/types";
+import { bossForRound, getBoss, setupBoss } from "./bosses";
 import { applyTileMods, NO_TILE_UPGRADES, type ConsumableId, type TileUpgrades } from "./items";
 import { createLevel, DEFAULT_LEVEL_CONFIG, levelReducer, type LevelAction, type LevelState } from "./level";
 import { getRelic } from "./relics";
@@ -118,11 +119,9 @@ function buildBoard(ctx: RunContext, run: Pick<RunState, "seed" | "round" | "kin
 
 function startLevel(ctx: RunContext, run: Pick<RunState, "seed" | "config" | "round" | "kindIndex" | "tileUpgrades" | "relics">) {
   const kind = LEVEL_KINDS[run.kindIndex]!;
-  return createLevel(
-    buildBoard(ctx, run, 0),
-    { ...DEFAULT_LEVEL_CONFIG, targetShare: targetShare(run.config, run.round, kind) },
-    run.relics.slice(),
-  );
+  const boss = kind === "boss" ? bossForRound(run.seed, run.round) : null;
+  const share = targetShare(run.config, run.round, kind) * (boss ? getBoss(boss).targetFactor : 1);
+  return createLevel(buildBoard(ctx, run, 0), { ...DEFAULT_LEVEL_CONFIG, targetShare: share }, run.relics.slice(), boss);
 }
 
 export function createRun(ctx: RunContext, seed: string, config: RunConfig = DEFAULT_RUN_CONFIG): RunState {
@@ -186,7 +185,8 @@ function useConsumable(run: RunState, id: ConsumableId, ctx: RunContext): LevelS
     }
     case "reroll-board": {
       const rerolls = level.rerolls + 1;
-      return { ...level, board: buildBoard(ctx, run, rerolls), rerolls, selected: [], broken: [], revealed: [] };
+      const { board, hidden } = setupBoss(buildBoard(ctx, run, rerolls), level.boss);
+      return { ...level, board, hidden, rerolls, selected: [], broken: [], revealed: [] };
     }
   }
 }

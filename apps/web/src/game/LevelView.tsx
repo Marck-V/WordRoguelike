@@ -16,11 +16,15 @@ const MOD_STYLE: Record<TileMod, string> = {
   gold: "border-amber-500 bg-amber-400/25",
   glass: "border-cyan-400 bg-cyan-300/15 border-dashed",
   wildcard: "border-violet-500 bg-violet-400/20",
+  cursed: "border-bad bg-bad/15 text-bad",
 };
 
-const MOD_LABEL: Record<TileMod, string> = { gold: "gold", glass: "glass", wildcard: "wildcard" };
+const MOD_LABEL: Record<TileMod, string> = { gold: "gold", glass: "glass", wildcard: "wildcard", cursed: "cursed" };
 
-function TileText({ tile }: { tile: Tile }) {
+const FACE_DOWN_STYLE = "border-tile-border bg-surface-2 text-muted";
+
+function TileText({ tile, faceDown }: { tile: Tile; faceDown?: boolean }) {
+  if (faceDown) return <>?</>;
   if (tile.mod !== "wildcard" || tile.wildIndex === undefined) return <>{tile.text}</>;
   return (
     <>
@@ -36,6 +40,7 @@ const REJECTION_TEXT: Record<RejectReason, string> = {
   "not-a-word": "Not in the word list.",
   "already-found": "Already found that one.",
   "level-over": "The level is over.",
+  "boss-rule": "Boss rule: 1-tile words aren't allowed.",
 };
 
 interface Props {
@@ -62,8 +67,11 @@ export function LevelView({ level, order, interactive, dispatch, shuffle }: Prop
     return () => window.removeEventListener("keydown", onKey);
   }, [dispatch, interactive]);
 
-  const { board, selected, score, targetScore, submissionsLeft, found, lastRejection, broken, revealed } = level;
-  const preview = spellPattern(board, selected);
+  const { board, selected, score, targetScore, submissionsLeft, found, lastRejection, broken, revealed, hidden } = level;
+  // Face-down tiles stay hidden in the preview too, until the word is submitted.
+  const preview = selected.some((id) => hidden.includes(id))
+    ? selected.map((id) => (hidden.includes(id) ? "??" : spellPattern(board, [id]))).join("")
+    : spellPattern(board, selected);
   const progress = Math.min(1, score / targetScore);
 
   return (
@@ -97,7 +105,7 @@ export function LevelView({ level, order, interactive, dispatch, shuffle }: Prop
         <div className="flex min-h-10 flex-wrap justify-center gap-1">
           {selected.map((id) => (
             <span key={id} className="rounded-md bg-accent px-2.5 py-1.5 text-lg font-semibold text-white">
-              <TileText tile={board.tiles[id]!} />
+              <TileText tile={board.tiles[id]!} faceDown={hidden.includes(id)} />
             </span>
           ))}
         </div>
@@ -122,9 +130,10 @@ export function LevelView({ level, order, interactive, dispatch, shuffle }: Prop
           const isSelected = position >= 0;
           const isBroken = broken.includes(id);
           const isRevealed = revealed.includes(id);
+          const isFaceDown = hidden.includes(id);
           const label = [
-            `Tile ${tile.text}`,
-            tile.mod && MOD_LABEL[tile.mod],
+            isFaceDown ? "Face-down tile" : `Tile ${tile.text}`,
+            !isFaceDown && tile.mod && MOD_LABEL[tile.mod],
             isBroken && "broken",
             isRevealed && "starts a hidden word",
             isSelected && `selected ${position + 1}`,
@@ -143,10 +152,10 @@ export function LevelView({ level, order, interactive, dispatch, shuffle }: Prop
                   ? "border-tile-border bg-surface-2 text-muted line-through opacity-40"
                   : isSelected
                     ? "border-accent bg-accent-soft text-text"
-                    : `${tile.mod ? MOD_STYLE[tile.mod] : "border-tile-border bg-tile"} hover:border-accent disabled:hover:border-tile-border`
+                    : `${isFaceDown ? FACE_DOWN_STYLE : tile.mod ? MOD_STYLE[tile.mod] : "border-tile-border bg-tile"} hover:border-accent disabled:hover:border-tile-border`
               } ${isRevealed && !isSelected ? "ring-2 ring-good ring-offset-2 ring-offset-bg" : ""}`}
             >
-              <TileText tile={tile} />
+              <TileText tile={tile} faceDown={isFaceDown} />
               {isSelected && (
                 <span className="absolute right-1 top-0.5 text-[10px] font-bold text-accent">{position + 1}</span>
               )}

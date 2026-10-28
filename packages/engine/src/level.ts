@@ -3,6 +3,7 @@
 // in saves, and on a server replaying an action log.
 import type { Dictionary } from "./dictionary";
 import type { Board } from "./board/types";
+import { BOSS_PARAMS, setupBoss, type BossId } from "./bosses";
 import { GLASS_BONUS } from "./items";
 import { getRelic, type WordContext } from "./relics";
 
@@ -31,9 +32,9 @@ export const DEFAULT_LEVEL_CONFIG: LevelConfig = {
   scoring: DEFAULT_SCORING,
 };
 
-export type ScoreStepKind = "base" | "baseTimes" | "bonus" | "mult" | "multTimes";
+export type ScoreStepKind = "base" | "baseTimes" | "bonus" | "mult" | "multTimes" | "multCap";
 
-/** One line of a score breakdown. `source` is "tiles", "gold", "glass", "hidden" or a relic id. */
+/** One line of a score breakdown. `source` is "tiles", "gold", "glass", "cursed", "hidden", "boss" or a relic id. */
 export interface ScoreStep {
   source: string;
   kind: ScoreStepKind;
@@ -57,11 +58,17 @@ export interface FoundWord {
 
 export type LevelStatus = "playing" | "won" | "lost";
 
-export type RejectReason = "empty" | "not-a-word" | "already-found" | "level-over";
+export type RejectReason = "empty" | "not-a-word" | "already-found" | "level-over" | "boss-rule";
 
 export interface LevelState {
   board: Board;
   config: LevelConfig;
+  /** The boss rule for this level, if it is a boss level. */
+  boss: BossId | null;
+  /** Face-down tiles that haven't been used yet. */
+  hidden: number[];
+  /** Set for timed levels; the UI sends "timeout" when it runs out. */
+  timeLimitSeconds: number | null;
   /** Relic ids in slot order, fixed for the level. */
   relics: string[];
   relicMemory: Record<string, number>;
@@ -85,7 +92,8 @@ export type LevelAction =
   | { type: "select"; tileId: number }
   | { type: "deselect-last" }
   | { type: "clear" }
-  | { type: "submit" };
+  | { type: "submit" }
+  | { type: "timeout" };
 
 const sameTiles = (a: readonly number[], b: readonly number[]) =>
   a.length === b.length && a.every((t, i) => t === b[i]);
@@ -141,6 +149,10 @@ export function scoreWord(
       bonus += GLASS_BONUS;
       steps.push({ source: "glass", kind: "bonus", value: GLASS_BONUS });
     }
+    if (tiles[id]!.mod === "cursed") {
+      bonus -= BOSS_PARAMS.cursedPenalty;
+      steps.push({ source: "cursed", kind: "bonus", value: -BOSS_PARAMS.cursedPenalty });
+    }
   }
 
   const targetOwners = new Set<number>();
@@ -192,6 +204,10 @@ export function scoreWord(
       steps.push({ source: id, kind: "multTimes", value: effect.multTimes });
     }
   }
+  if (level.boss === "mult-cap" && mult > BOSS_PARAMS.multCap) {
+    mult = BOSS_PARAMS.multCap;
+    steps.push({ source: "boss", kind: "multCap", value: BOSS_PARAMS.multCap });
+  }
 
   return {
     score: { base, bonus, multiplier: mult, total: Math.round((base + bonus) * mult), steps },
@@ -199,12 +215,21 @@ export function scoreWord(
   };
 }
 
-export function createLevel(board: Board, config: LevelConfig = DEFAULT_LEVEL_CONFIG, relics: string[] = []): LevelState {
+export function createLevel(
+  rawBoard: Board,
+  config: LevelConfig = DEFAULT_LEVEL_CONFIG,
+  relics: string[] = [],
+  boss: BossId | null = null,
+): LevelState {
+  const { board, hidden } = setupBoss(rawBoard, boss);
   const best = bestPossibleScore(board, config.submissions, config.scoring);
   const extraSubmissions = relics.reduce((n, id) => n + (getRelic(id).onLevelStart?.().submissions ?? 0), 0);
   return {
     board,
     config,
+    boss,
+    hidden,
+    timeLimitSeconds: boss === "time-limit" ? BOSS_PARAMS.timeLimitSeconds : null,
     relics,
     relicMemory: {},
     targetScore: Math.max(1, Math.round(best * config.targetShare)),
@@ -265,9 +290,12 @@ export function levelReducer(state: LevelState, action: LevelAction, dict: Dicti
       return { ...state, selected: state.selected.slice(0, -1), lastRejection: null };
     case "clear":
       return { ...state, selected: [], lastRejection: null };
+    case "timeout":
+      return state.timeLimitSeconds === null ? state : { ...state, selected: [], status: "lost" };
     case "submit": {
       // Rejected submissions keep the selection and cost nothing.
       if (state.selected.length === 0) return { ...state, lastRejection: "empty" };
+      if (state.boss === "no-singles" && state.selected.length === 1) return { ...state, lastRejection: "boss-rule" };
       const pattern = spellPattern(state.board, state.selected);
       const foundWords = new Set(state.found.map((f) => f.word));
       // A wildcard skips words already found, so it can still make a new one.
@@ -283,7 +311,11 @@ export function levelReducer(state: LevelState, action: LevelAction, dict: Dicti
       const submissionsLeft = state.submissionsLeft - 1;
       const status: LevelStatus =
         total >= state.targetScore ? "won" : submissionsLeft === 0 ? "lost" : "playing";
-      const glass = state.selected.filter((id) => state.board.tiles[id]!.mod === "glass");
+      // Glass breaks after one use; under the single-use boss, every tile does.
+      const usedUp =
+        state.boss === "single-use"
+          ? state.selected
+          : state.selected.filter((id) => state.board.tiles[id]!.mod === "glass");
 
       return {
         ...state,
@@ -291,7 +323,8 @@ export function levelReducer(state: LevelState, action: LevelAction, dict: Dicti
         submissionsLeft,
         found: [...state.found, { word, tileIds: state.selected, isTarget, score }],
         selected: [],
-        broken: [...state.broken, ...glass],
+        broken: [...state.broken, ...usedUp],
+        hidden: state.hidden.filter((id) => !state.selected.includes(id)),
         relicMemory: memory,
         status,
         lastRejection: null,

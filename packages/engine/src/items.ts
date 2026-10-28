@@ -3,6 +3,9 @@
 import type { Rng } from "./rng";
 import type { Board, TileMod } from "./board/types";
 
+/** Mods the shop sells; "cursed" is boss-only. */
+export type UpgradeMod = Exclude<TileMod, "cursed">;
+
 export interface ItemDef<Id extends string = string> {
   id: Id;
   name: string;
@@ -13,7 +16,7 @@ export interface ItemDef<Id extends string = string> {
 /** Bonus points a glass tile adds before it breaks. */
 export const GLASS_BONUS = 6;
 
-export const TILE_UPGRADES: readonly ItemDef<TileMod>[] = [
+export const TILE_UPGRADES: readonly ItemDef<UpgradeMod>[] = [
   { id: "gold", name: "Gold tile", description: "Future boards get one more gold tile. Gold tiles double base points.", price: 4 },
   { id: "glass", name: "Glass tile", description: `Future boards get one more glass tile. Glass adds +${GLASS_BONUS} bonus, then breaks.`, price: 3 },
   { id: "wildcard", name: "Wildcard tile", description: "Future boards get one more wildcard tile. One of its letters matches any letter.", price: 5 },
@@ -27,7 +30,7 @@ export const CONSUMABLES: readonly ItemDef<ConsumableId>[] = [
   { id: "reveal", name: "Reveal", description: "Highlights the first tile of a hidden word you haven't found.", price: 2 },
 ];
 
-export type TileUpgrades = Record<TileMod, number>;
+export type TileUpgrades = Record<UpgradeMod, number>;
 
 export const NO_TILE_UPGRADES: TileUpgrades = { gold: 0, glass: 0, wildcard: 0 };
 

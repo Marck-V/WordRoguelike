@@ -10,7 +10,13 @@ export const RARITY_STYLE: Record<Rarity, string> = {
 
 const consumable = (id: ConsumableId) => CONSUMABLES.find((c) => c.id === id)!;
 
-const SOURCE_LABEL: Record<string, string> = { gold: "Gold", glass: "Glass", hidden: "Hidden word" };
+const SOURCE_LABEL: Record<string, string> = {
+  gold: "Gold",
+  glass: "Glass",
+  cursed: "Cursed",
+  hidden: "Hidden word",
+  boss: "Boss",
+};
 
 /** Human label for a score step, e.g. "Gerund ×1.5 mult". */
 export function stepLabel(step: ScoreStep): string {
@@ -21,7 +27,9 @@ export function stepLabel(step: ScoreStep): string {
     case "baseTimes":
       return `${name} ×${step.value} base`;
     case "bonus":
-      return `${name} +${step.value}`;
+      return `${name} ${step.value < 0 ? "−" : "+"}${Math.abs(step.value)}`;
+    case "multCap":
+      return `${name} cap ×${step.value} mult`;
     case "mult":
       return `${name} +${step.value} mult`;
     case "multTimes":

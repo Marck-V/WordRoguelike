@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  getBoss,
   LEVEL_KINDS,
   levelKind,
   summarizeRun,
@@ -47,6 +48,7 @@ export function GameScreen() {
             triggered={triggered}
             triggerKey={run.level.found.length}
           />
+          {run.level.boss && run.phase === "level" && <BossBanner run={run} />}
           {/* End-of-level panels sit above the board so they're on screen on phones. */}
           {run.phase === "cleared" && <ClearedPanel run={run} onContinue={() => act({ type: "continue" })} />}
           {(run.phase === "won" || run.phase === "lost") && (
@@ -127,6 +129,47 @@ function RunHeader({ run, onQuit }: { run: RunState; onQuit(): void }) {
   );
 }
 
+function BossBanner({ run }: { run: RunState }) {
+  const boss = getBoss(run.level.boss!);
+  return (
+    <section className="flex items-center justify-between gap-3 rounded-xl border-2 border-bad/50 bg-bad/10 px-4 py-3">
+      <div>
+        <div className="text-xs font-bold uppercase tracking-wide text-bad">Boss · {boss.name}</div>
+        <div className="text-sm">{boss.description}</div>
+      </div>
+      {run.level.timeLimitSeconds !== null && <BossTimer limit={run.level.timeLimitSeconds} />}
+    </section>
+  );
+}
+
+function BossTimer({ limit }: { limit: number }) {
+  const startedAt = useGame((s) => s.levelStartedAt);
+  const act = useGame((s) => s.act);
+  const [now, setNow] = useState(() => Date.now());
+  const left = Math.max(0, Math.ceil(limit - (now - startedAt) / 1000));
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    if (left === 0) act({ type: "level", action: { type: "timeout" } });
+  }, [left, act]);
+
+  const mm = Math.floor(left / 60);
+  const ss = String(left % 60).padStart(2, "0");
+  return (
+    <div
+      className={`shrink-0 rounded-lg px-3 py-1.5 text-xl font-bold tabular-nums ${left <= 15 ? "bg-bad text-white" : "bg-surface"}`}
+      role="timer"
+      aria-label={`${left} seconds left`}
+    >
+      {mm}:{ss}
+    </div>
+  );
+}
+
 function ClearedPanel({ run, onContinue }: { run: RunState; onContinue(): void }) {
   const result = run.history.at(-1)!;
   const reward = result.reward!;
@@ -171,7 +214,8 @@ function RunSummaryPanel({ run, onNewRun, onHome }: { run: RunState; onNewRun():
       <div className="text-center text-lg font-bold">{won ? "Run complete!" : "Run over"}</div>
       {!won && (
         <div className="mt-1 text-center text-sm text-muted">
-          Missed the target: {run.level.score} / {run.level.targetScore}
+          {run.level.timeLimitSeconds !== null && run.level.submissionsLeft > 0 ? "Time ran out" : "Missed the target"}:{" "}
+          {run.level.score} / {run.level.targetScore}
         </div>
       )}
       <dl className="mx-auto mt-3 grid max-w-xs grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm tabular-nums">

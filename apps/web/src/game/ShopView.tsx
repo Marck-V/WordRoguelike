@@ -1,8 +1,12 @@
 "use client";
 
 import {
+  bossForRound,
   CONSUMABLES,
+  getBoss,
   getRelic,
+  LEVEL_KINDS,
+  type BossDef,
   sellPrice,
   TILE_UPGRADES,
   type RunAction,
@@ -29,6 +33,14 @@ function describe(offer: ShopOffer) {
       return { title: c.name, body: c.description, tag: "consumable", style: "border-accent/50" };
     }
   }
+}
+
+function NextBoss({ boss }: { boss: BossDef }) {
+  return (
+    <div className="rounded-xl border-2 border-bad/50 bg-bad/10 px-4 py-3 text-sm">
+      <span className="font-bold text-bad">Up next — Boss: {boss.name}.</span> {boss.description}
+    </div>
+  );
 }
 
 export function ShopView({ run, act }: { run: RunState; act(action: RunAction): void }) {
@@ -83,6 +95,8 @@ export function ShopView({ run, act }: { run: RunState; act(action: RunAction): 
           );
         })}
       </div>
+
+      {run.kindIndex === LEVEL_KINDS.length - 2 && <NextBoss boss={getBoss(bossForRound(run.seed, run.round))} />}
 
       <div className="flex gap-2">
         <ActionButton onClick={() => act({ type: "reroll-shop" })} disabled={shop.rerollCost > run.currency}>

@@ -2,53 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   applyTileMods,
   computeReward,
-  createDictionary,
-  createLevel,
   createRng,
   DEFAULT_RUN_CONFIG,
   levelReducer,
   NO_TILE_UPGRADES,
   RELICS,
-  type Board,
-  type LevelAction,
-  type LevelState,
-  type TileMod,
 } from "../src";
-
-// Hand-built board: tiles 0-3 spell hidden word "endingsx", tiles 4-7 spell
-// "abbacdef". The dictionary accepts exactly the words the cases need.
-const TILES = ["end", "ing", "sx", "zz", "ab", "ba", "cd", "ef"];
-const dict = createDictionary({
-  accept: ["end", "ending", "endingsxzz", "ab", "abba", "abbacdef", "cdab", "cdabef", "efabcd", "endab", "efab", "cdef"],
-  common: [],
-  version: "test",
-});
-
-function board(mods: Partial<Record<number, TileMod>> = {}, wildIndex?: number): Board {
-  return {
-    tiles: TILES.map((text, id) => ({ id, text, ...(mods[id] ? { mod: mods[id] } : {}), ...(mods[id] === "wildcard" ? { wildIndex } : {}) })),
-    targets: [
-      { word: "endingsxzz", tileIds: [0, 1, 2, 3] },
-      { word: "abbacdef", tileIds: [4, 5, 6, 7] },
-    ],
-    words: [],
-    stats: { extraWords: 0, weightedExtraWords: 0, crossWords: 0, deadTiles: 0, duplicateFragments: 0, maxHubShare: 0 },
-    valid: true,
-    attempts: 1,
-    dictVersion: "test",
-  };
-}
-
-function level(relics: string[] = [], b: Board = board()): LevelState {
-  return { ...createLevel(b, undefined, relics), targetScore: 1_000_000 };
-}
-
-function submit(state: LevelState, tileIds: number[]): LevelState {
-  const actions: LevelAction[] = [...tileIds.map((tileId) => ({ type: "select" as const, tileId })), { type: "submit" }];
-  return actions.reduce((s, a) => levelReducer(s, a, dict), state);
-}
-
-const lastTotal = (s: LevelState) => s.found.at(-1)!.score.total;
+import { board, dict, lastTotal, level, submit } from "./fixtures";
 
 describe("relics", () => {
   it("every relic has a unique id and a hook", () => {

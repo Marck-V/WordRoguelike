@@ -19,6 +19,8 @@ interface GameStore {
   run: RunState | null;
   /** Display order of tile ids; shuffling only changes the view. */
   order: number[];
+  /** When the current level began (ms since epoch), for timed boss levels. */
+  levelStartedAt: number;
   load(): Promise<void>;
   startRun(): void;
   quitRun(): void;
@@ -35,6 +37,7 @@ export const useGame = create<GameStore>((set, get) => ({
   ctx: null,
   run: null,
   order: [],
+  levelStartedAt: 0,
 
   async load() {
     if (get().status !== "idle") return;
@@ -60,8 +63,10 @@ export const useGame = create<GameStore>((set, get) => ({
   startRun() {
     const { ctx } = get();
     if (!ctx) return;
-    const run = createRun(ctx, randomSeed());
-    set({ run, order: tileOrder(run) });
+    // ?seed=abc replays a specific run, for testing and bug reports.
+    const seed = new URLSearchParams(window.location.search).get("seed") ?? randomSeed();
+    const run = createRun(ctx, seed);
+    set({ run, order: tileOrder(run), levelStartedAt: Date.now() });
   },
 
   quitRun() {
@@ -72,7 +77,12 @@ export const useGame = create<GameStore>((set, get) => ({
     const { run, ctx } = get();
     if (!run || !ctx) return;
     const next = runReducer(run, action, ctx);
-    set(next.level.board === run.level.board ? { run: next } : { run: next, order: tileOrder(next) });
+    set({
+      run: next,
+      ...(next.level.board !== run.level.board && { order: tileOrder(next) }),
+      // A board reroll keeps the clock running; only a new level restarts it.
+      ...(next.level !== run.level && next.phase === "level" && run.phase === "shop" && { levelStartedAt: Date.now() }),
+    });
   },
 
   shuffle() {

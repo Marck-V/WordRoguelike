@@ -4,7 +4,8 @@ export interface TargetEntry {
   splits: string[][];
 }
 
-export type TileMod = "gold" | "glass" | "wildcard";
+/** "cursed" only appears on boss boards. */
+export type TileMod = "gold" | "glass" | "wildcard" | "cursed";
 
 export interface Tile {
   id: number;

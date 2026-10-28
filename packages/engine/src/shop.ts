@@ -1,13 +1,12 @@
 // The shop between levels: relic offers plus tile upgrades and consumables,
 // all drawn from a seeded RNG so a run replays identically.
 import { createRng, type Rng } from "./rng";
-import type { TileMod } from "./board/types";
-import { CONSUMABLES, TILE_UPGRADES, type ConsumableId } from "./items";
+import { CONSUMABLES, TILE_UPGRADES, type ConsumableId, type UpgradeMod } from "./items";
 import { RELICS, type Rarity } from "./relics";
 
 export type ShopOffer =
   | { kind: "relic"; id: string; price: number }
-  | { kind: "tile"; id: TileMod; price: number }
+  | { kind: "tile"; id: UpgradeMod; price: number }
   | { kind: "consumable"; id: ConsumableId; price: number };
 
 export interface ShopState {
