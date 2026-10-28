@@ -60,6 +60,8 @@ export interface LevelResult {
   targetScore: number;
   score: number;
   wordsFound: number;
+  /** Highest-scoring word of the level, if any was found. */
+  bestWord: { word: string; score: number } | null;
   /** Null when the level was lost. */
   reward: Reward | null;
 }
@@ -162,6 +164,7 @@ function finishLevelIfOver(run: RunState, level: LevelState): RunState {
     targetScore: level.targetScore,
     score: level.score,
     wordsFound: level.found.length,
+    bestWord: levelBestWord(level),
     reward,
   };
   return {
@@ -264,14 +267,29 @@ export interface RunSummary {
   roundReached: number;
   wordsFound: number;
   currencyEarned: number;
+  bestWord: { word: string; score: number } | null;
 }
 
+function levelBestWord(level: LevelState): RunSummary["bestWord"] {
+  const best = level.found.reduce<LevelState["found"][number] | null>(
+    (top, f) => (!top || f.score.total > top.score.total ? f : top),
+    null,
+  );
+  return best && { word: best.word, score: best.score.total };
+}
+
+/** Totals for the run so far, including a level still in progress (e.g. when abandoning). */
 export function summarizeRun(run: RunState): RunSummary {
+  const inProgress = run.phase === "level" ? run.level : null;
+  const bestWord = [...run.history.map((r) => r.bestWord), inProgress && levelBestWord(inProgress)].reduce<
+    RunSummary["bestWord"]
+  >((top, w) => (w && (!top || w.score > top.score) ? w : top), null);
   return {
-    totalScore: run.history.reduce((sum, r) => sum + r.score, 0),
+    bestWord,
+    totalScore: run.history.reduce((sum, r) => sum + r.score, 0) + (inProgress?.score ?? 0),
     levelsCleared: run.history.filter((r) => r.reward).length,
     roundReached: run.round + 1,
-    wordsFound: run.history.reduce((sum, r) => sum + r.wordsFound, 0),
+    wordsFound: run.history.reduce((sum, r) => sum + r.wordsFound, 0) + (inProgress?.found.length ?? 0),
     currencyEarned: run.history.reduce((sum, r) => sum + (r.reward?.total ?? 0), 0),
   };
 }

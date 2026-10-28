@@ -11,6 +11,7 @@ import {
   type LevelState,
   type RunState,
 } from "@wr/engine";
+import { Home } from "./Home";
 import { ConsumableBar, RelicBar } from "./Inventory";
 import { ActionButton, FoundList, LevelView } from "./LevelView";
 import { ShopView } from "./ShopView";
@@ -19,7 +20,7 @@ import { useGame } from "./store";
 const KIND_LABEL: Record<LevelKind, string> = { small: "Small", big: "Big", boss: "Boss" };
 
 export function GameScreen() {
-  const { status, error, run, order, load, startRun, quitRun, act, shuffle } = useGame();
+  const { status, error, run, order, load, startRun, goHome, act, shuffle } = useGame();
   const dispatch = useCallback((action: LevelAction) => act({ type: "level", action }), [act]);
   const lastWord = run?.level.found.at(-1);
   const triggered = useMemo(
@@ -33,11 +34,11 @@ export function GameScreen() {
 
   if (status === "error") return <Centered>Couldn&apos;t load the word list: {error}</Centered>;
   if (status !== "ready") return <Centered>Loading word list…</Centered>;
-  if (!run) return <Home onStart={startRun} />;
+  if (!run) return <Home />;
 
   return (
     <main className="mx-auto flex max-w-xl flex-col gap-4 px-4 py-6">
-      <RunHeader run={run} onQuit={quitRun} />
+      <RunHeader run={run} onHome={goHome} />
       {run.phase === "shop" ? (
         <ShopView run={run} act={act} />
       ) : (
@@ -52,7 +53,7 @@ export function GameScreen() {
           {/* End-of-level panels sit above the board so they're on screen on phones. */}
           {run.phase === "cleared" && <ClearedPanel run={run} onContinue={() => act({ type: "continue" })} />}
           {(run.phase === "won" || run.phase === "lost") && (
-            <RunSummaryPanel run={run} onNewRun={startRun} onHome={quitRun} />
+            <RunSummaryPanel run={run} onNewRun={startRun} onHome={goHome} />
           )}
           <LevelView
             level={run.level}
@@ -74,26 +75,7 @@ export function GameScreen() {
   );
 }
 
-function Home({ onStart }: { onStart(): void }) {
-  return (
-    <main className="mx-auto flex min-h-dvh max-w-xl flex-col items-center justify-center gap-6 px-4 text-center">
-      <div>
-        <h1 className="text-4xl font-bold tracking-tight">Word Roguelike</h1>
-        <p className="mt-2 text-muted">Combine fragments into words. Hit the target. Don&apos;t run out.</p>
-      </div>
-      <button onClick={onStart} className="rounded-xl bg-accent px-8 py-3 text-lg font-semibold text-white">
-        New run
-      </button>
-      <ul className="max-w-sm text-left text-sm text-muted">
-        <li>• Each round has a small, big and boss level. Targets rise every round.</li>
-        <li>• Words score 1, 2, 4 or 8 points for 1–4 tiles. Hidden 4-tile words score a bonus.</li>
-        <li>• Clear a level to earn coins. Miss a target and the run ends.</li>
-      </ul>
-    </main>
-  );
-}
-
-function RunHeader({ run, onQuit }: { run: RunState; onQuit(): void }) {
+function RunHeader({ run, onHome }: { run: RunState; onHome(): void }) {
   const kind = levelKind(run);
   return (
     <header className="flex items-center justify-between gap-3">
@@ -121,8 +103,12 @@ function RunHeader({ run, onQuit }: { run: RunState; onQuit(): void }) {
         <span className="rounded-lg bg-surface px-3 py-1.5 font-semibold tabular-nums" aria-label="Coins">
           ◎ {run.currency}
         </span>
-        <button onClick={onQuit} className="text-sm text-muted underline-offset-2 hover:underline">
-          Quit
+        <button
+          onClick={onHome}
+          className="text-sm text-muted underline-offset-2 hover:underline"
+          title="Your run is saved; continue it from the home screen."
+        >
+          Home
         </button>
       </div>
     </header>
@@ -131,13 +117,17 @@ function RunHeader({ run, onQuit }: { run: RunState; onQuit(): void }) {
 
 function BossBanner({ run }: { run: RunState }) {
   const boss = getBoss(run.level.boss!);
+  const timed = run.level.timeLimitSeconds !== null;
+  const timersOn = useGame((s) => s.save.settings.bossTimeLimits);
   return (
     <section className="flex items-center justify-between gap-3 rounded-xl border-2 border-bad/50 bg-bad/10 px-4 py-3">
       <div>
         <div className="text-xs font-bold uppercase tracking-wide text-bad">Boss · {boss.name}</div>
-        <div className="text-sm">{boss.description}</div>
+        <div className="text-sm">
+          {timed && !timersOn ? "Time limit is off in Settings. No countdown this level." : boss.description}
+        </div>
       </div>
-      {run.level.timeLimitSeconds !== null && <BossTimer limit={run.level.timeLimitSeconds} />}
+      {timed && timersOn && <BossTimer limit={run.level.timeLimitSeconds!} />}
     </section>
   );
 }
