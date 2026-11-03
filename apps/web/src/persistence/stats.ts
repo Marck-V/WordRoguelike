@@ -1,13 +1,15 @@
-import { summarizeRun, type RunState } from "@wr/engine";
-import type { RunRecord, Stats, Unlock } from "./types";
+import { summarizeDeckRun, summarizeRun } from "@wr/engine";
+import { isDeckRun, type AnyRun, type RunRecord, type Stats, type Unlock } from "./types";
 
 export function recordFromRun(
-  run: RunState,
+  run: AnyRun,
   opts: { startedAt: number; endedAt: number; dictVersion: string; abandoned?: boolean },
 ): RunRecord {
-  const summary = summarizeRun(run);
+  const summary = isDeckRun(run) ? summarizeDeckRun(run) : summarizeRun(run);
   return {
     seed: run.seed,
+    mode: isDeckRun(run) ? "deck" : "board",
+    ...(isDeckRun(run) && { starterDeck: run.starterDeck }),
     won: run.phase === "won",
     abandoned: opts.abandoned ?? false,
     totalScore: summary.totalScore,

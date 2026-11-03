@@ -44,9 +44,14 @@ function isRunRecord(v: unknown): v is RunRecord {
     isWord(v.bestWord) &&
     isNumber(v.startedAt) &&
     isNumber(v.endedAt) &&
-    isString(v.dictVersion)
+    isString(v.dictVersion) &&
+    (v.mode === undefined || v.mode === "board" || v.mode === "deck") &&
+    (v.starterDeck === undefined || isString(v.starterDeck))
   );
 }
+
+const isTile = (t: unknown) => isObject(t) && isNumber(t.id) && isString(t.text);
+const isIdList = (v: unknown) => Array.isArray(v) && v.every(isNumber);
 
 const RUN_PHASES = new Set(["level", "cleared", "shop", "won", "lost"]);
 
@@ -58,8 +63,14 @@ function isActiveRun(v: unknown): v is ActiveRunRecord {
   if (!isNumber(run.round) || !isNumber(run.kindIndex) || !isNumber(run.currency)) return false;
   if (!Array.isArray(run.relics) || !Array.isArray(run.consumables) || !Array.isArray(run.history)) return false;
   const level = run.level;
-  if (!isObject(level) || !isObject(level.board) || !Array.isArray(level.board.tiles)) return false;
-  return level.board.tiles.every((t) => isObject(t) && isNumber(t.id) && isString(t.text));
+  if (!isObject(level)) return false;
+  if (run.mode === "deck") {
+    if (!Array.isArray(run.deck) || !run.deck.every(isTile) || !isString(run.starterDeck)) return false;
+    if (!isObject(level.tiles) || !Object.values(level.tiles).every(isTile)) return false;
+    return isIdList(level.hand) && isIdList(level.drawPile) && isIdList(level.selected);
+  }
+  if (!isObject(level.board) || !Array.isArray(level.board.tiles)) return false;
+  return level.board.tiles.every(isTile);
 }
 
 export function parseSaveFile(text: string): ParseResult {

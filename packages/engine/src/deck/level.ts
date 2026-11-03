@@ -68,6 +68,8 @@ export interface HandLevelState {
 export type HandLevelAction =
   | { type: "select"; tileId: number }
   | { type: "deselect-last" }
+  /** Removes one tile from the selection, keeping the order of the rest. */
+  | { type: "deselect"; tileId: number }
   | { type: "clear" }
   | { type: "play" }
   | { type: "discard" }
@@ -214,6 +216,8 @@ export function handLevelReducer(state: HandLevelState, action: HandLevelAction,
     }
     case "deselect-last":
       return { ...state, selected: state.selected.slice(0, -1), lastRejection: null };
+    case "deselect":
+      return { ...state, selected: state.selected.filter((id) => id !== action.tileId), lastRejection: null };
     case "clear":
       return { ...state, selected: [], lastRejection: null };
     case "timeout":

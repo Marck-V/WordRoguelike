@@ -1,6 +1,6 @@
 "use client";
 
-import { CONSUMABLES, getRelic, type ConsumableId, type Rarity, type ScoreStep } from "@wr/engine";
+import { CONSUMABLES, DECK_CONSUMABLES, getRelic, type Rarity, type ScoreStep } from "@wr/engine";
 
 export const RARITY_STYLE: Record<Rarity, string> = {
   common: "border-tile-border",
@@ -8,7 +8,8 @@ export const RARITY_STYLE: Record<Rarity, string> = {
   rare: "border-fuchsia-500/70",
 };
 
-const consumable = (id: ConsumableId) => CONSUMABLES.find((c) => c.id === id)!;
+/** Looks up a board or deck consumable by id. */
+const consumable = (id: string) => [...CONSUMABLES, ...DECK_CONSUMABLES].find((c) => c.id === id)!;
 
 const SOURCE_LABEL: Record<string, string> = {
   gold: "Gold",
@@ -94,7 +95,7 @@ export function RelicBar({ relics, slots, triggered, triggerKey, onSell, sellPri
 }
 
 interface ConsumableBarProps {
-  items: ConsumableId[];
+  items: readonly string[];
   slots: number;
   onUse?: (index: number) => void;
 }

@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto";
 import { describe, expect, it } from "vitest";
-import { createRun, runReducer, type RunAction, type RunState } from "@wr/engine";
+import { createDeckRun, createRun, runReducer, type RunAction, type RunState } from "@wr/engine";
 import { loadData } from "../../../../packages/engine/test/load-data";
 import { addUnlocks, finishRun, loadSave, openSaveDb, putActiveRun, putSettings, replaceSave } from "./db";
 import { buildSaveFile, parseSaveFile } from "./saveFile";
@@ -92,6 +92,17 @@ describe("save files", () => {
   it("round-trips through JSON", () => {
     const parsed = parseSaveFile(JSON.stringify(buildSaveFile(data, 99)));
     expect(parsed).toEqual({ ok: true, data, warnings: [] });
+  });
+
+  it("round-trips a deck-mode run in progress", () => {
+    const deckData = { ...data, activeRun: { ...data.activeRun, run: createDeckRun(ctx, "export-deck", "gerund") } };
+    const parsed = parseSaveFile(JSON.stringify(buildSaveFile(deckData, 1)));
+    expect(parsed).toEqual({ ok: true, data: deckData, warnings: [] });
+  });
+
+  it("records deck runs with their mode and starter deck", () => {
+    const r = recordFromRun(createDeckRun(ctx, "deck-record", "latinate"), { startedAt: 1, endedAt: 2, dictVersion: "v", abandoned: true });
+    expect(r).toMatchObject({ mode: "deck", starterDeck: "latinate", abandoned: true, levelsCleared: 0 });
   });
 
   it("rejects files that aren't saves", () => {

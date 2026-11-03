@@ -1,19 +1,20 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { getRelic, LEVEL_KINDS } from "@wr/engine";
+import { getRelic, getStarterDeck, LEVEL_KINDS, STARTER_DECKS, type StarterDeckId } from "@wr/engine";
 import { favoriteRelic } from "@/persistence/stats";
-import type { RunRecord } from "@/persistence/types";
+import { isDeckRun, type RunRecord } from "@/persistence/types";
 import { ActionButton } from "./LevelView";
 import { useGame } from "./store";
 
-type View = "menu" | "stats" | "settings";
+type View = "menu" | "decks" | "stats" | "settings";
 
 export function Home() {
   const [view, setView] = useState<View>("menu");
   return (
     <main className="mx-auto flex min-h-dvh max-w-xl flex-col gap-6 px-4 py-10">
       {view === "menu" && <Menu onView={setView} />}
+      {view === "decks" && <DeckPicker onBack={() => setView("menu")} />}
       {view === "stats" && <StatsView onBack={() => setView("menu")} />}
       {view === "settings" && <SettingsView onBack={() => setView("menu")} />}
     </main>
@@ -21,13 +22,8 @@ export function Home() {
 }
 
 function Menu({ onView }: { onView(view: View): void }) {
-  const { save, db, startRun, continueRun } = useGame();
+  const { save, db, continueRun } = useGame();
   const active = save.activeRun?.run;
-
-  const onNewRun = () => {
-    if (active && !window.confirm("Start a new run? Your current run will end and count as abandoned.")) return;
-    startRun();
-  };
 
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-6 text-center">
@@ -41,12 +37,13 @@ function Menu({ onView }: { onView(view: View): void }) {
           <button onClick={continueRun} className="rounded-xl bg-accent px-6 py-3 text-lg font-semibold text-white">
             Continue run
             <span className="block text-xs font-normal opacity-90">
+              {isDeckRun(active) ? `${getStarterDeck(active.starterDeck).name} deck · ` : "Board mode · "}
               Round {active.round + 1} · {LEVEL_KINDS[active.kindIndex]} level · ◎ {active.currency}
             </span>
           </button>
         )}
         <button
-          onClick={onNewRun}
+          onClick={() => onView("decks")}
           className={`rounded-xl px-6 py-3 text-lg font-semibold ${active ? "bg-surface-2" : "bg-accent text-white"}`}
         >
           New run
@@ -64,11 +61,43 @@ function Menu({ onView }: { onView(view: View): void }) {
       )}
 
       <ul className="max-w-sm text-left text-sm text-muted">
-        <li>• Each round has a small, big and boss level. Targets rise every round.</li>
-        <li>• Words score 1, 2, 4 or 8 points for 1–4 tiles. Hidden 4-tile words score a bonus.</li>
-        <li>• Clear a level to earn coins for the shop. Miss a target and the run ends.</li>
+        <li>• Draw a hand of fragment tiles from your deck and play words from it. Discard to draw new tiles.</li>
+        <li>• Words score chips (letter values) × mult (number of tiles). Relics push both higher.</li>
+        <li>• Clear a level to earn coins. Shape your deck in the shop. Miss a target and the run ends.</li>
       </ul>
     </div>
+  );
+}
+
+function DeckPicker({ onBack }: { onBack(): void }) {
+  const { save, startRun } = useGame();
+  const active = save.activeRun;
+
+  const start = (deck?: StarterDeckId) => {
+    if (active && !window.confirm("Start a new run? Your current run will end and count as abandoned.")) return;
+    startRun(deck);
+  };
+
+  return (
+    <>
+      <Header title="Choose a deck" onBack={onBack} />
+      <p className="-mt-3 text-sm text-muted">Each deck is 40 fragment tiles built around a kind of word, with its own perk.</p>
+      <div className="grid gap-2">
+        {STARTER_DECKS.map((d) => (
+          <button
+            key={d.id}
+            onClick={() => start(d.id)}
+            className="rounded-xl border-2 border-tile-border bg-surface p-4 text-left hover:border-accent focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            <div className="font-semibold">{d.name}</div>
+            <div className="text-sm text-muted">{d.description}</div>
+          </button>
+        ))}
+      </div>
+      <button onClick={() => start()} className="self-center text-sm text-muted underline-offset-2 hover:underline">
+        Or play the original board mode
+      </button>
+    </>
   );
 }
 

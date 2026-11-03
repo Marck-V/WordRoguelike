@@ -1,0 +1,361 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import {
+  deckLevelKind,
+  enumerateWords,
+  getStarterDeck,
+  LEVEL_KINDS,
+  resolveWord,
+  scoreHandWord,
+  spellTiles,
+  summarizeDeckRun,
+  tileChips,
+  type DeckRunState,
+  type HandLevelAction,
+  type HandLevelState,
+  type HandRejectReason,
+} from "@wr/engine";
+import { DeckShopView } from "./DeckShopView";
+import { ConsumableBar, RelicBar } from "./Inventory";
+import { ActionButton, CountUp, FACE_DOWN_STYLE, FoundList, MOD_LABEL, MOD_STYLE, TileText, formatBreakdown } from "./LevelView";
+import { BossBanner, ClearedPanel, RunHeader, RunSummaryPanel } from "./RunChrome";
+import { useGame } from "./store";
+
+const REJECTION_TEXT: Record<HandRejectReason, string> = {
+  empty: "Pick some tiles first.",
+  "not-a-word": "Not in the word list.",
+  "boss-rule": "Boss rule: 1-tile words aren't allowed.",
+  "no-discards": "No discards left this level.",
+  "too-many": "Too many tiles selected.",
+  "level-over": "The level is over.",
+};
+
+export function DeckRunScreen({ run }: { run: DeckRunState }) {
+  const { startRun, goHome, actDeck } = useGame();
+  const dispatch = useCallback((action: HandLevelAction) => actDeck({ type: "level", action }), [actDeck]);
+  const onTimeout = useCallback(() => dispatch({ type: "timeout" }), [dispatch]);
+  const lastPlay = run.level.played.at(-1);
+  const triggered = useMemo(() => new Set(lastPlay?.score.steps.map((s) => s.source) ?? []), [lastPlay]);
+  const result = run.history.at(-1);
+  const kind = deckLevelKind(run);
+
+  return (
+    <main className="mx-auto flex max-w-xl flex-col gap-4 px-4 pt-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+      <RunHeader
+        round={run.round}
+        rounds={run.config.rounds}
+        kindIndex={run.kindIndex}
+        inShop={run.phase === "shop"}
+        currency={run.currency}
+        onHome={goHome}
+      />
+      {run.phase === "shop" ? (
+        <DeckShopView run={run} act={actDeck} />
+      ) : (
+        <>
+          <RelicBar
+            relics={run.relics}
+            slots={run.config.shop.relicSlots}
+            triggered={triggered}
+            triggerKey={run.level.played.length}
+          />
+          {run.level.boss && run.phase === "level" && (
+            <BossBanner boss={run.level.boss} mode="deck" timeLimitSeconds={run.level.timeLimitSeconds} onTimeout={onTimeout} />
+          )}
+          {run.phase === "cleared" && result?.reward && (
+            <ClearedPanel
+              kind={kind}
+              score={result.score}
+              targetScore={result.targetScore}
+              reward={result.reward}
+              leftoverLabel="Plays left"
+              isFinal={run.round === run.config.rounds - 1 && run.kindIndex === LEVEL_KINDS.length - 1}
+              onContinue={() => actDeck({ type: "continue" })}
+            />
+          )}
+          {(run.phase === "won" || run.phase === "lost") && (
+            <RunSummaryPanel
+              won={run.phase === "won"}
+              lostReason={`${lostReason(run.level)}: ${run.level.score} / ${run.level.targetScore}`}
+              summary={summarizeDeckRun(run)}
+              rounds={run.config.rounds}
+              onHome={goHome}
+              onNewRun={() => startRun(run.starterDeck)}
+            >
+              <p className="mt-3 text-center text-sm text-muted">Deck: {getStarterDeck(run.starterDeck).name}</p>
+            </RunSummaryPanel>
+          )}
+          <HandView level={run.level} interactive={run.phase === "level"} dispatch={dispatch} />
+          <ConsumableBar
+            items={run.consumables}
+            slots={run.config.shop.consumableSlots}
+            onUse={run.phase === "level" ? (index) => actDeck({ type: "use-consumable", index }) : undefined}
+          />
+          <FoundList found={run.level.played.map((p) => ({ ...p, isTarget: false }))} />
+          <DrawPile level={run.level} />
+          <DeckDebugPanel run={run} />
+        </>
+      )}
+    </main>
+  );
+}
+
+function lostReason(level: HandLevelState) {
+  if (level.timeLimitSeconds !== null && level.playsLeft > 0 && level.hand.length > 0) return "Time ran out";
+  if (level.hand.length === 0) return "Ran out of tiles";
+  return "Out of plays";
+}
+
+interface HandViewProps {
+  level: HandLevelState;
+  interactive: boolean;
+  dispatch(action: HandLevelAction): void;
+}
+
+function HandView({ level, interactive, dispatch }: HandViewProps) {
+  const dict = useGame((s) => s.ctx!.dict);
+
+  useEffect(() => {
+    if (!interactive) return;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      if (target?.closest("input, textarea")) return;
+      // Enter on a focused button presses that button; elsewhere it plays.
+      if (e.key === "Enter" && !target?.closest("button, a")) dispatch({ type: "play" });
+      else if (e.key === "Backspace") dispatch({ type: "deselect-last" });
+      else if (e.key === "Escape") dispatch({ type: "clear" });
+      else if (e.key.toLowerCase() === "d" && !e.ctrlKey && !e.metaKey) dispatch({ type: "discard" });
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [dispatch, interactive]);
+
+  const { selected, hand, hidden, tiles, score, targetScore, lastRejection, config } = level;
+  const progress = Math.min(1, score / targetScore);
+  const anyHidden = selected.some((id) => hidden.includes(id));
+  const preview = anyHidden
+    ? selected.map((id) => (hidden.includes(id) ? "??" : spellTiles(tiles, [id]))).join("")
+    : spellTiles(tiles, selected);
+
+  // Score the selection before it's played, so the choice is informed. Face-down tiles stay a mystery.
+  const estimate = useMemo(() => {
+    if (selected.length === 0 || anyHidden || selected.length > config.tileMult.length - 1) return null;
+    const word = resolveWord(spellTiles(tiles, selected), dict);
+    return word ? { word, score: scoreHandWord(level, selected, word).score } : null;
+  }, [level, selected, tiles, dict, anyHidden, config.tileMult.length]);
+
+  const [shakeKey, setShakeKey] = useState(0);
+  useEffect(() => {
+    if (lastRejection) setShakeKey((k) => k + 1);
+  }, [level, lastRejection]);
+
+  const canDiscard = interactive && selected.length > 0 && selected.length <= config.discardSize && level.discardsLeft > 0;
+  const canPlay = interactive && selected.length > 0 && selected.length <= config.tileMult.length - 1;
+  const last = level.played.at(-1);
+
+  return (
+    <>
+      <div className="sr-only" aria-live="polite" aria-atomic>
+        {lastRejection
+          ? REJECTION_TEXT[lastRejection]
+          : last
+            ? `${last.word}: ${last.score.total} points. Score ${score} of ${targetScore}. ${level.playsLeft} plays and ${level.discardsLeft} discards left.`
+            : ""}
+      </div>
+
+      <section className="relative rounded-xl bg-surface p-4 shadow-sm" aria-label="Level status">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <div className="text-xs uppercase tracking-wide text-muted">Score</div>
+            <div className="text-3xl font-bold tabular-nums">
+              <CountUp value={score} /> <span className="text-lg font-medium text-muted">/ {targetScore}</span>
+            </div>
+          </div>
+          <div className="grid grid-cols-[auto_auto] items-center gap-x-2 gap-y-1 text-right text-xs uppercase tracking-wide text-muted">
+            <span>Plays</span>
+            <Pips count={level.playsLeft} total={Math.max(config.plays, level.playsLeft)} className="bg-accent" label="plays left" />
+            <span>Discards</span>
+            <Pips count={level.discardsLeft} total={Math.max(config.discards, level.discardsLeft)} className="bg-sky-500" label="discards left" />
+            <span>Deck</span>
+            <span className="text-sm font-semibold normal-case text-text tabular-nums">{level.drawPile.length} left</span>
+          </div>
+        </div>
+        <div className="mt-3 h-2 overflow-hidden rounded-full bg-surface-2">
+          <motion.div
+            className={`h-full ${progress >= 1 ? "bg-good" : "bg-accent"}`}
+            initial={false}
+            animate={{ width: `${progress * 100}%` }}
+            transition={{ type: "spring", stiffness: 120, damping: 20 }}
+          />
+        </div>
+        <AnimatePresence>
+          {last && (
+            <motion.div
+              key={level.played.length}
+              aria-hidden
+              initial={{ opacity: 0, y: 8, scale: 0.9 }}
+              animate={{ opacity: 1, y: -6, scale: 1 }}
+              exit={{ opacity: 0, y: -20 }}
+              transition={{ duration: 0.35 }}
+              className={`pointer-events-none absolute left-24 top-2 rounded-md px-2 py-0.5 text-sm font-bold text-white shadow ${
+                last.score.total < 0 ? "bg-bad" : "bg-good"
+              }`}
+            >
+              {last.score.total >= 0 ? "+" : ""}
+              {last.score.total}
+              <span className="ml-1 font-normal opacity-90">{formatBreakdown(last.score)}</span>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </section>
+
+      <motion.section
+        key={shakeKey}
+        className="flex min-h-16 flex-col items-center justify-center gap-1"
+        animate={shakeKey > 0 ? { x: [0, -10, 10, -6, 6, 0] } : undefined}
+        transition={{ duration: 0.35 }}
+      >
+        <div className="text-sm text-muted">
+          {lastRejection ? (
+            <span className="text-bad">{REJECTION_TEXT[lastRejection]}</span>
+          ) : selected.length === 0 ? (
+            "Pick tiles to play a word, or to discard"
+          ) : (
+            <>
+              <span className="text-lg font-bold text-text">{preview.toUpperCase()}</span>
+              {estimate ? (
+                <span className="ml-2 text-good">
+                  {formatBreakdown(estimate.score)} = <b>{estimate.score.total}</b>
+                </span>
+              ) : (
+                <span className="ml-2">{anyHidden ? "· face-down tiles hide the word" : "· not a word yet"}</span>
+              )}
+            </>
+          )}
+        </div>
+      </motion.section>
+
+      <section className={`grid gap-2 ${hand.length > 8 ? "grid-cols-5" : "grid-cols-4"}`} aria-label="Hand">
+        {hand.map((id) => {
+          const tile = tiles[id]!;
+          const position = selected.indexOf(id);
+          const isSelected = position >= 0;
+          const faceDown = hidden.includes(id);
+          const label = [
+            faceDown ? "Face-down tile" : `Tile ${tile.text}, ${tileChips(tile)} chips`,
+            !faceDown && tile.mod && MOD_LABEL[tile.mod],
+            isSelected && `selected ${position + 1}`,
+          ]
+            .filter(Boolean)
+            .join(", ");
+          return (
+            <motion.button
+              key={id}
+              layout
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: isSelected ? -4 : 0 }}
+              transition={{ type: "spring", stiffness: 400, damping: 30 }}
+              whileTap={interactive ? { scale: 0.92 } : undefined}
+              onClick={() => dispatch(isSelected ? { type: "deselect", tileId: id } : { type: "select", tileId: id })}
+              disabled={!interactive}
+              aria-pressed={isSelected}
+              aria-label={label}
+              className={`relative h-16 rounded-lg border-2 text-lg font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                isSelected
+                  ? "border-accent bg-accent-soft text-text shadow-md"
+                  : `${faceDown ? FACE_DOWN_STYLE : tile.mod ? MOD_STYLE[tile.mod] : "border-tile-border bg-tile"} hover:border-accent`
+              }`}
+            >
+              <TileText tile={tile} faceDown={faceDown} />
+              {isSelected && <span className="absolute right-1 top-0.5 text-[10px] font-bold text-accent">{position + 1}</span>}
+              {!faceDown && (
+                <span className="absolute bottom-0.5 right-1 text-[10px] font-medium text-muted tabular-nums">{tileChips(tile)}</span>
+              )}
+            </motion.button>
+          );
+        })}
+      </section>
+
+      <section className="grid grid-cols-3 gap-2">
+        <ActionButton onClick={() => dispatch({ type: "clear" })} disabled={!interactive || selected.length === 0}>
+          Clear
+        </ActionButton>
+        <ActionButton onClick={() => dispatch({ type: "discard" })} disabled={!canDiscard}>
+          Discard
+        </ActionButton>
+        <ActionButton onClick={() => dispatch({ type: "play" })} disabled={!canPlay} primary>
+          Play
+        </ActionButton>
+      </section>
+      <p className="-mt-2 text-center text-xs text-muted">
+        Enter plays · D discards (up to {config.discardSize}) · Backspace undoes · Esc clears
+      </p>
+    </>
+  );
+}
+
+function Pips({ count, total, className, label }: { count: number; total: number; className: string; label: string }) {
+  return (
+    <span className="flex justify-end gap-1" aria-label={`${count} ${label}`}>
+      {Array.from({ length: total }, (_, i) => (
+        <span key={i} className={`h-3 w-3 rounded-full ${i < count ? className : "bg-surface-2"}`} />
+      ))}
+    </span>
+  );
+}
+
+/** What's left to draw, without revealing the order: lets players plan discards. */
+function DrawPile({ level }: { level: HandLevelState }) {
+  const counts = new Map<string, number>();
+  for (const id of level.drawPile) {
+    const text = level.hidden.includes(id) ? "?" : level.tiles[id]!.text;
+    counts.set(text, (counts.get(text) ?? 0) + 1);
+  }
+  const entries = [...counts].sort((a, b) => a[0].localeCompare(b[0]));
+  return (
+    <details className="rounded-xl bg-surface p-4 text-sm">
+      <summary className="cursor-pointer text-muted">Draw pile · {level.drawPile.length} tiles left</summary>
+      <p className="mt-2 flex flex-wrap gap-1.5">
+        {entries.map(([text, n]) => (
+          <span key={text} className="rounded bg-surface-2 px-1.5 py-0.5 font-medium">
+            {text}
+            {n > 1 && <span className="text-muted"> ×{n}</span>}
+          </span>
+        ))}
+      </p>
+    </details>
+  );
+}
+
+function DeckDebugPanel({ run }: { run: DeckRunState }) {
+  const dict = useGame((s) => s.ctx!.dict);
+  const { level } = run;
+  const options = useMemo(() => {
+    const texts = level.hand.map((id) => level.tiles[id]!.text);
+    return [...enumerateWords(texts, dict, 4)]
+      .map(([word, paths]) => {
+        const best = Math.max(...paths.map((p) => scoreHandWord(level, p.map((i) => level.hand[i]!), word).score.total));
+        return { word, best };
+      })
+      .sort((a, b) => b.best - a.best);
+  }, [level, dict]);
+  return (
+    <details className="rounded-xl bg-surface p-4 text-sm">
+      <summary className="cursor-pointer text-muted">
+        Debug · seed {run.seed} · {options.length} words in this hand
+      </summary>
+      <p className="mt-2 leading-relaxed">
+        {options.map((o) => (
+          <span key={o.word} className="mr-2">
+            {o.word} <span className="text-muted">{o.best}</span>
+          </span>
+        ))}
+      </p>
+    </details>
+  );
+}
+

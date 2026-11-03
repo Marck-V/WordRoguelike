@@ -6,7 +6,7 @@ import { bossForRound, bossRule, type BossId } from "../bosses";
 import type { Dictionary } from "../dictionary";
 import { getRelic } from "../relics";
 import { createRng } from "../rng";
-import { LEVEL_KINDS, type LevelKind, type LevelResult, type Reward } from "../run";
+import { LEVEL_KINDS, type LevelKind, type LevelResult, type Reward, type RunSummary } from "../run";
 import { buildStarterDeck, getStarterDeck, type StarterDeckId } from "./deck";
 import { createHandLevel, DEFAULT_HAND_LEVEL, handLevelReducer, type HandLevelAction, type HandLevelConfig, type HandLevelState } from "./level";
 import { createDeckShop, DEFAULT_DECK_SHOP, type DeckConsumableId, type DeckShopConfig, type DeckShopState } from "./shop";
@@ -319,4 +319,18 @@ export function deckRunReducer(run: DeckRunState, action: DeckRunAction, ctx: De
       return { ...next, level: startLevel(next) };
     }
   }
+}
+
+/** Totals for the run so far, including a level still in progress (e.g. when abandoning). */
+export function summarizeDeckRun(run: DeckRunState): RunSummary {
+  const inProgress = run.phase === "level" ? run.level : null;
+  const bestWords = [...run.history.map((r) => r.bestWord), inProgress && bestWord(inProgress)];
+  return {
+    bestWord: bestWords.reduce<RunSummary["bestWord"]>((top, w) => (w && (!top || w.score > top.score) ? w : top), null),
+    totalScore: run.history.reduce((sum, r) => sum + r.score, 0) + (inProgress?.score ?? 0),
+    levelsCleared: run.history.filter((r) => r.reward).length,
+    roundReached: run.round + 1,
+    wordsFound: run.history.reduce((sum, r) => sum + r.wordsFound, 0) + (inProgress?.played.length ?? 0),
+    currencyEarned: run.history.reduce((sum, r) => sum + (r.reward?.total ?? 0), 0),
+  };
 }

@@ -213,3 +213,10 @@ describe("deck-mode bosses", () => {
     expect(play(level({ boss: "no-singles" }), 2).lastRejection).toBe("boss-rule");
   });
 });
+
+describe("selection", () => {
+  it("deselect removes one tile and keeps the order of the rest", () => {
+    const s = act(level(), ...select(2, 4, 5), { type: "deselect", tileId: 4 });
+    expect(s.selected).toEqual([2, 5]);
+  });
+});

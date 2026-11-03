@@ -14,18 +14,18 @@ import {
 } from "@wr/engine";
 import { stepLabel } from "./Inventory";
 
-const MOD_STYLE: Record<TileMod, string> = {
+export const MOD_STYLE: Record<TileMod, string> = {
   gold: "border-amber-500 bg-amber-400/25",
   glass: "border-cyan-400 bg-cyan-300/15 border-dashed",
   wildcard: "border-violet-500 bg-violet-400/20",
   cursed: "border-bad bg-bad/15 text-bad",
 };
 
-const MOD_LABEL: Record<TileMod, string> = { gold: "gold", glass: "glass", wildcard: "wildcard", cursed: "cursed" };
+export const MOD_LABEL: Record<TileMod, string> = { gold: "gold", glass: "glass", wildcard: "wildcard", cursed: "cursed" };
 
-const FACE_DOWN_STYLE = "border-tile-border bg-surface-2 text-muted";
+export const FACE_DOWN_STYLE = "border-tile-border bg-surface-2 text-muted";
 
-function TileText({ tile, faceDown }: { tile: Tile; faceDown?: boolean }) {
+export function TileText({ tile, faceDown }: { tile: Tile; faceDown?: boolean }) {
   if (faceDown) return <>?</>;
   if (tile.mod !== "wildcard" || tile.wildIndex === undefined) return <>{tile.text}</>;
   return (
@@ -248,7 +248,7 @@ export function LevelView({ level, order, interactive, dispatch, shuffle }: Prop
 }
 
 /** Animates from whatever is currently shown to `value`, always landing exactly on it. */
-function CountUp({ value }: { value: number }) {
+export function CountUp({ value }: { value: number }) {
   const [shown, setShown] = useState(value);
   const shownRef = useRef(value);
   useEffect(() => {
