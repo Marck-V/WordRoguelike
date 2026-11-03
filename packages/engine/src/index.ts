@@ -12,3 +12,8 @@ export * from "./relics";
 export * from "./items";
 export * from "./shop";
 export * from "./bosses";
+export * from "./scoring";
+export * from "./deck/deck";
+export * from "./deck/level";
+export * from "./deck/shop";
+export * from "./deck/run";

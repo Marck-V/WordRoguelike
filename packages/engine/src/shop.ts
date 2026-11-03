@@ -2,7 +2,7 @@
 // all drawn from a seeded RNG so a run replays identically.
 import { createRng, type Rng } from "./rng";
 import { CONSUMABLES, TILE_UPGRADES, type ConsumableId, type UpgradeMod } from "./items";
-import { RELICS, type Rarity } from "./relics";
+import { relicsFor, type Rarity } from "./relics";
 
 export type ShopOffer =
   | { kind: "relic"; id: string; price: number }
@@ -58,7 +58,7 @@ export function createShop(
   const rng = createRng(seed, "shop", round, kindIndex, rerolls);
   const offers: ShopOffer[] = [];
 
-  let pool = RELICS.filter((r) => !ownedRelics.includes(r.id));
+  let pool = relicsFor("board").filter((r) => !ownedRelics.includes(r.id));
   for (let i = 0; i < config.relicOffers && pool.length > 0; i++) {
     const relic = weightedPick(rng, pool, (r) => config.rarityWeights[r.rarity]);
     pool = pool.filter((r) => r !== relic);

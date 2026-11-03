@@ -11,12 +11,16 @@ export interface BossDef {
   description: string;
   /** Scales the level target, for rules that make the usual target unreachable. */
   targetFactor: number;
+  /** How the rule reads and weighs in deck mode, where it differs. */
+  deck?: { description: string; targetFactor: number };
 }
 
 export const BOSS_PARAMS = {
   faceDownTiles: 6,
   timeLimitSeconds: 120,
   multCap: 2,
+  /** Deck mode's mult starts at the tile count (1-4), so its cap sits higher. */
+  deckMultCap: 3,
   cursedTiles: 3,
   cursedPenalty: 4,
 };
@@ -33,6 +37,10 @@ export const BOSSES: readonly BossDef[] = [
     name: "The Shroud",
     description: `${BOSS_PARAMS.faceDownTiles} tiles are face down until you use them in a word.`,
     targetFactor: 0.9,
+    deck: {
+      description: `${BOSS_PARAMS.faceDownTiles} tiles in your deck are face down until you play or discard them.`,
+      targetFactor: 0.9,
+    },
   },
   {
     id: "time-limit",
@@ -45,18 +53,24 @@ export const BOSSES: readonly BossDef[] = [
     name: "The Ceiling",
     description: `Multiplier is capped at ×${BOSS_PARAMS.multCap}.`,
     targetFactor: 1,
+    deck: { description: `Multiplier is capped at ×${BOSS_PARAMS.deckMultCap}.`, targetFactor: 0.85 },
   },
   {
     id: "single-use",
     name: "The Miser",
     description: "Each tile can only be used once.",
     targetFactor: 0.75,
+    deck: { description: "No discards this level.", targetFactor: 0.75 },
   },
   {
     id: "cursed",
     name: "The Hex",
     description: `${BOSS_PARAMS.cursedTiles} tiles are cursed: each one in a word costs ${BOSS_PARAMS.cursedPenalty} points.`,
     targetFactor: 0.9,
+    deck: {
+      description: `${BOSS_PARAMS.cursedTiles} tiles in your deck are cursed: each one in a word costs ${BOSS_PARAMS.cursedPenalty} points.`,
+      targetFactor: 0.9,
+    },
   },
 ];
 
@@ -66,6 +80,12 @@ export function getBoss(id: BossId): BossDef {
   const boss = BY_ID.get(id);
   if (!boss) throw new Error(`unknown boss: ${id}`);
   return boss;
+}
+
+/** The rule's description and target factor for `mode`. */
+export function bossRule(id: BossId, mode: "board" | "deck"): { description: string; targetFactor: number } {
+  const boss = getBoss(id);
+  return mode === "deck" && boss.deck ? boss.deck : boss;
 }
 
 export function bossForRound(seed: string, round: number): BossId {

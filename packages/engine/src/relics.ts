@@ -4,15 +4,24 @@ import type { Tile } from "./board/types";
 
 export type Rarity = "common" | "uncommon" | "rare";
 
+/** "board" is the original fixed-board level; "deck" draws hands from the player's deck. */
+export type GameMode = "board" | "deck";
+
 export interface WordContext {
+  mode: GameMode;
   word: string;
   tileIds: readonly number[];
-  tiles: readonly Tile[];
+  /** Looked up by tile id. */
+  tiles: Readonly<Record<number, Tile>>;
   isTarget: boolean;
-  /** Distinct hidden targets whose tiles appear in this word. */
+  /** Distinct hidden targets whose tiles appear in this word (board mode only). */
   targetsTouched: number;
   /** Words already scored this level, before this one. */
   wordsScored: number;
+  /** Plays left, counting this one. */
+  playsLeft: number;
+  /** Discards used so far this level (deck mode). */
+  discardsUsed: number;
   /** This relic's per-level memory (starts at 0). */
   memory: number;
 }
@@ -40,7 +49,10 @@ export interface RelicDef {
   description: string;
   rarity: Rarity;
   price: number;
-  onLevelStart?(): { submissions?: number };
+  /** Modes the relic is offered in; both when omitted. */
+  modes?: readonly GameMode[];
+  /** `submissions` means extra plays in deck mode. */
+  onLevelStart?(): { submissions?: number; discards?: number; handSize?: number };
   onWordScored?(ctx: WordContext): WordEffect | null;
   onLevelEnd?(ctx: LevelContext): { coins?: number };
 }
@@ -98,6 +110,7 @@ export const RELICS: readonly RelicDef[] = [
     description: "Hidden words get +1 mult.",
     rarity: "common",
     price: 5,
+    modes: ["board"],
     onWordScored: ({ isTarget }) => (isTarget ? { mult: 1 } : null),
   },
   {
@@ -106,6 +119,7 @@ export const RELICS: readonly RelicDef[] = [
     description: "Words using tiles from two or more hidden words get +2 mult.",
     rarity: "rare",
     price: 8,
+    modes: ["board"],
     onWordScored: ({ targetsTouched }) => (targetsTouched >= 2 ? { mult: 2 } : null),
   },
   {
@@ -151,7 +165,56 @@ export const RELICS: readonly RelicDef[] = [
     price: 4,
     onLevelEnd: ({ submissionsLeft }) => ({ coins: submissionsLeft }),
   },
+  {
+    id: "hoarder",
+    name: "Hoarder",
+    description: "+1 hand size.",
+    rarity: "rare",
+    price: 8,
+    modes: ["deck"],
+    onLevelStart: () => ({ handSize: 1 }),
+  },
+  {
+    id: "recycler",
+    name: "Recycler",
+    description: "+1 discard every level.",
+    rarity: "uncommon",
+    price: 6,
+    modes: ["deck"],
+    onLevelStart: () => ({ discards: 1 }),
+  },
+  {
+    id: "last-word",
+    name: "Last Word",
+    description: "The final play of a level gets ×2 mult.",
+    rarity: "uncommon",
+    price: 6,
+    onWordScored: ({ playsLeft }) => (playsLeft === 1 ? { multTimes: 2 } : null),
+  },
+  {
+    id: "steady-hand",
+    name: "Steady Hand",
+    description: "+3 mult while you haven't discarded this level.",
+    rarity: "common",
+    price: 5,
+    modes: ["deck"],
+    onWordScored: ({ discardsUsed }) => (discardsUsed === 0 ? { mult: 3 } : null),
+  },
+  {
+    id: "scrabbler",
+    name: "Scrabbler",
+    description: "Each tile with a letter worth 4+ points gives +6 bonus.",
+    rarity: "common",
+    price: 4,
+    onWordScored: ({ tileIds, tiles }) => {
+      const heavy = tileIds.filter((id) => /[fhvwykjxqz]/.test(tiles[id]!.text)).length;
+      return heavy > 0 ? { bonus: heavy * 6 } : null;
+    },
+  },
 ];
+
+/** Relics that can appear in `mode`'s shop. */
+export const relicsFor = (mode: GameMode) => RELICS.filter((r) => !r.modes || r.modes.includes(mode));
 
 const BY_ID = new Map(RELICS.map((r) => [r.id, r]));
 

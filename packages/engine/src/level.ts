@@ -5,7 +5,8 @@ import type { Dictionary } from "./dictionary";
 import type { Board } from "./board/types";
 import { BOSS_PARAMS, setupBoss, type BossId } from "./bosses";
 import { GLASS_BONUS } from "./items";
-import { getRelic, type WordContext } from "./relics";
+import { getRelic } from "./relics";
+import { finishScore, type ScoreBreakdown, type ScoreStep } from "./scoring";
 
 export interface ScoringConfig {
   /** Base points indexed by tile count (index 0 unused). */
@@ -31,23 +32,6 @@ export const DEFAULT_LEVEL_CONFIG: LevelConfig = {
   targetShare: 0.5,
   scoring: DEFAULT_SCORING,
 };
-
-export type ScoreStepKind = "base" | "baseTimes" | "bonus" | "mult" | "multTimes" | "multCap";
-
-/** One line of a score breakdown. `source` is "tiles", "gold", "glass", "cursed", "hidden", "boss" or a relic id. */
-export interface ScoreStep {
-  source: string;
-  kind: ScoreStepKind;
-  value: number;
-}
-
-export interface ScoreBreakdown {
-  base: number;
-  bonus: number;
-  multiplier: number;
-  total: number;
-  steps: ScoreStep[];
-}
 
 export interface FoundWord {
   word: string;
@@ -161,58 +145,23 @@ export function scoreWord(
     if (owner >= 0) targetOwners.add(owner);
   }
 
-  const memory = { ...level.relicMemory };
-  const effects = level.relics.flatMap((id) => {
-    const hook = getRelic(id).onWordScored;
-    if (!hook) return [];
-    const ctx: WordContext = {
+  return finishScore(
+    { base, bonus, mult, steps },
+    level.relics,
+    level.relicMemory,
+    {
+      mode: "board",
       word,
       tileIds,
       tiles,
       isTarget,
       targetsTouched: targetOwners.size,
       wordsScored: level.found.length,
-      memory: memory[id] ?? 0,
-    };
-    const effect = hook(ctx);
-    if (!effect) return [];
-    if (effect.memory !== undefined) memory[id] = effect.memory;
-    return [{ id, effect }];
-  });
-
-  for (const { id, effect } of effects) {
-    if (effect.baseTimes) {
-      base *= effect.baseTimes;
-      steps.push({ source: id, kind: "baseTimes", value: effect.baseTimes });
-    }
-  }
-  for (const { id, effect } of effects) {
-    if (effect.bonus) {
-      bonus += effect.bonus;
-      steps.push({ source: id, kind: "bonus", value: effect.bonus });
-    }
-  }
-  for (const { id, effect } of effects) {
-    if (effect.mult) {
-      mult += effect.mult;
-      steps.push({ source: id, kind: "mult", value: effect.mult });
-    }
-  }
-  for (const { id, effect } of effects) {
-    if (effect.multTimes) {
-      mult *= effect.multTimes;
-      steps.push({ source: id, kind: "multTimes", value: effect.multTimes });
-    }
-  }
-  if (level.boss === "mult-cap" && mult > BOSS_PARAMS.multCap) {
-    mult = BOSS_PARAMS.multCap;
-    steps.push({ source: "boss", kind: "multCap", value: BOSS_PARAMS.multCap });
-  }
-
-  return {
-    score: { base, bonus, multiplier: mult, total: Math.round((base + bonus) * mult), steps },
-    memory,
-  };
+      playsLeft: level.submissionsLeft,
+      discardsUsed: 0,
+    },
+    level.boss,
+  );
 }
 
 export function createLevel(
