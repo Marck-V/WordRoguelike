@@ -9,7 +9,7 @@ import {
   hasPlayableWord,
   settleHandLevel,
   relicsFor,
-  tileChips,
+  tilePoints,
   type BossId,
   type HandLevelAction,
   type HandLevelState,
@@ -45,7 +45,7 @@ function act(state: HandLevelState, ...actions: HandLevelAction[]) {
 const select = (...ids: number[]): HandLevelAction[] => ids.map((tileId) => ({ type: "select", tileId }));
 const play = (s: HandLevelState, ...ids: number[]) => act(s, ...select(...ids), { type: "play" });
 const lastTotal = (s: HandLevelState) => s.played.at(-1)!.score.total;
-const chipsOf = (...texts: string[]) => texts.reduce((n, t) => n + tileChips({ id: 0, text: t }), 0);
+const pointsOf = (...texts: string[]) => texts.reduce((n, t) => n + tilePoints({ id: 0, text: t }), 0);
 
 describe("hand level setup", () => {
   it("deals a hand and keeps the rest as the draw pile", () => {
@@ -63,10 +63,10 @@ describe("hand level setup", () => {
 });
 
 describe("playing words", () => {
-  it("scores letter chips times the tile-count mult", () => {
+  it("scores letter points times the tile-count mult", () => {
     const s = play(level(), 0, 1); // "ending"
     expect(s.played[0]!.word).toBe("ending");
-    expect(lastTotal(s)).toBe(chipsOf("end", "ing") * 2);
+    expect(lastTotal(s)).toBe(pointsOf("end", "ing") * 2);
     expect(s.playsLeft).toBe(3);
   });
 
@@ -138,14 +138,14 @@ describe("discarding", () => {
 });
 
 describe("tile mods", () => {
-  it("gold adds the tile's chips again", () => {
+  it("gold adds the tile's points again", () => {
     const s = play(level({ tiles: deck({ 0: "gold" }) }), 0); // "end"
-    expect(lastTotal(s)).toBe(chipsOf("end") * 2 * 1);
+    expect(lastTotal(s)).toBe(pointsOf("end") * 2 * 1);
   });
 
   it("glass adds a bonus and is marked destroyed", () => {
     const s = play(level({ tiles: deck({ 2: "glass" }) }), 2); // "ab"
-    expect(lastTotal(s)).toBe(chipsOf("ab") + 6);
+    expect(lastTotal(s)).toBe(pointsOf("ab") + 6);
     expect(s.destroyed).toEqual([2]);
   });
 });
@@ -166,21 +166,21 @@ describe("deck-mode relics", () => {
 
   it("steady-hand adds +3 mult until the first discard", () => {
     let s = level({ relics: ["steady-hand"] });
-    s = play(s, 2); // ab: chips 4, mult 1 + 3
-    expect(lastTotal(s)).toBe(chipsOf("ab") * 4);
+    s = play(s, 2); // ab: points 4, mult 1 + 3
+    expect(lastTotal(s)).toBe(pointsOf("ab") * 4);
     s = act(s, ...select(s.hand[0]!), { type: "discard" });
     s = play(s, 0); // end
-    expect(lastTotal(s)).toBe(chipsOf("end") * 1);
+    expect(lastTotal(s)).toBe(pointsOf("end") * 1);
   });
 
   it("last-word doubles the final play", () => {
     const s = play({ ...level({ relics: ["last-word"] }), playsLeft: 1 }, 2);
-    expect(lastTotal(s)).toBe(chipsOf("ab") * 2);
+    expect(lastTotal(s)).toBe(pointsOf("ab") * 2);
   });
 
   it("scrabbler adds +6 per tile with a heavy letter", () => {
     const s = play(level({ relics: ["scrabbler"] }), 6, 7); // zy + qo: both heavy
-    expect(lastTotal(s)).toBe((chipsOf("zy", "qo") + 12) * 2);
+    expect(lastTotal(s)).toBe((pointsOf("zy", "qo") + 12) * 2);
   });
 });
 

@@ -9,7 +9,7 @@ import { resolveWord } from "../level";
 import { getRelic } from "../relics";
 import type { Rng } from "../rng";
 import { finishScore, type ScoreBreakdown, type ScoreStep } from "../scoring";
-import { tileChips } from "./deck";
+import { tilePoints } from "./deck";
 
 export interface HandLevelConfig {
   handSize: number;
@@ -142,18 +142,18 @@ export function spellTiles(tiles: Readonly<Record<number, Tile>>, ids: readonly 
     .join("");
 }
 
-/** chips (letter values, gold doubled) + tile bonuses, times mult by tile count, then relics. */
+/** points (letter values, gold doubled) + tile bonuses, times mult by tile count, then relics. */
 export function scoreHandWord(state: HandLevelState, tileIds: readonly number[], word: string) {
   const steps: ScoreStep[] = [];
   let base = 0;
   let bonus = 0;
-  for (const id of tileIds) base += tileChips(state.tiles[id]!);
+  for (const id of tileIds) base += tilePoints(state.tiles[id]!);
   steps.push({ source: "tiles", kind: "base", value: base });
 
   for (const id of tileIds) {
     const tile = state.tiles[id]!;
     if (tile.mod === "gold") {
-      const extra = tileChips(tile);
+      const extra = tilePoints(tile);
       bonus += extra;
       steps.push({ source: "gold", kind: "bonus", value: extra });
     }

@@ -1,26 +1,57 @@
-// The deck-mode shop: relics, individual tiles and a tile pack for the deck,
-// and consumables. Deck-building comes from choosing what to add; there is
-// no way to remove tiles, so every addition is a trade-off against dilution.
+// The deck-mode shop: relics, individual tiles, a tile pack and a consumable.
+// Every visit (and every reroll) draws a fresh set from large pools. Deck-
+// building comes from choosing what to add; there is no way to remove tiles,
+// so every addition is a trade-off against dilution.
 import type { Tile, TargetEntry } from "../board/types";
 import type { UpgradeMod } from "../items";
 import { relicsFor, type Rarity } from "../relics";
 import { createRng, type Rng } from "../rng";
-import { fragmentFrequency, tileChips, weightedFragment } from "./deck";
+import { edgeFragmentFrequency, fragmentFrequency, heavyFragments, tilePoints, weightedFragment } from "./deck";
 
-export type DeckConsumableId = "extra-play" | "extra-discard" | "mulligan";
+export type DeckConsumableId = "extra-play" | "extra-discard" | "mulligan" | "wider-hand" | "second-wind";
 
 export const DECK_CONSUMABLES: readonly { id: DeckConsumableId; name: string; description: string; price: number }[] = [
   { id: "extra-play", name: "Extra play", description: "+1 play this level.", price: 4 },
   { id: "extra-discard", name: "Extra discard", description: "+1 discard this level.", price: 2 },
   { id: "mulligan", name: "Mulligan", description: "Swap your whole hand for new tiles without using a discard.", price: 3 },
+  { id: "wider-hand", name: "Wider hand", description: "+2 hand size this level, and draw 2 tiles now.", price: 3 },
+  { id: "second-wind", name: "Second wind", description: "+1 play and +1 discard this level.", price: 5 },
 ];
 
 /** What an upgraded tile does, and what the upgrade adds to its price. */
 export const TILE_MOD_INFO: Readonly<Record<UpgradeMod, { name: string; description: string; extraPrice: number }>> = {
-  gold: { name: "Gold", description: "Its chips count double.", extraPrice: 2 },
+  gold: { name: "Gold", description: "Its points count double.", extraPrice: 2 },
   glass: { name: "Glass", description: "+6 bonus, but it breaks when played.", extraPrice: 1 },
   wildcard: { name: "Wild", description: "One of its letters matches any letter.", extraPrice: 3 },
 };
+
+export type PackId = "standard" | "beginnings" | "endings" | "upgraded" | "heavy";
+
+export interface PackDef {
+  id: PackId;
+  name: string;
+  description: string;
+  price: number;
+  /** Tiles shown when opened; the player keeps one. */
+  size: number;
+  /** Chance each tile comes upgraded. */
+  modChance: number;
+  /** How likely the shop is to offer this pack, relative to the others. */
+  weight: number;
+}
+
+export const PACKS: readonly PackDef[] = [
+  { id: "standard", name: "Tile pack", description: "4 common tiles, often upgraded.", price: 4, size: 4, modChance: 0.5, weight: 3 },
+  { id: "beginnings", name: "Beginnings pack", description: "4 tiles that start words, like re-, con- or un-.", price: 4, size: 4, modChance: 0.25, weight: 2 },
+  { id: "endings", name: "Endings pack", description: "4 tiles that end words, like -ing, -ed or -tion.", price: 4, size: 4, modChance: 0.25, weight: 2 },
+  { id: "upgraded", name: "Upgrade pack", description: "4 upgraded tiles: gold, glass or wild.", price: 6, size: 4, modChance: 1, weight: 2 },
+  { id: "heavy", name: "Heavy pack", description: "4 tiles worth 6 or more points each.", price: 5, size: 4, modChance: 0.25, weight: 2 },
+];
+
+/** A pack by id. Offers saved before pack types existed have no id and are standard packs. */
+export function getPack(id?: PackId): PackDef {
+  return PACKS.find((p) => p.id === id) ?? PACKS[0]!;
+}
 
 /** A tile not yet in the deck; it gets an id when added. */
 export type TileSpec = Omit<Tile, "id">;
@@ -30,7 +61,7 @@ export type DeckShopOffer =
   /** One tile for the deck, possibly upgraded. */
   | ({ kind: "tile"; price: number } & TileSpec)
   /** Opens to show several tiles; the player keeps one. */
-  | { kind: "pack"; size: number; price: number }
+  | { kind: "pack"; id: PackId; size: number; price: number }
   | { kind: "consumable"; id: DeckConsumableId; price: number };
 
 export interface DeckShopState {
@@ -40,6 +71,8 @@ export interface DeckShopState {
   rerollCost: number;
   /** Tiles shown by an opened pack, waiting for the player to pick one or skip. */
   openPack: TileSpec[] | null;
+  /** Which pack is open. Missing on shops saved before pack types existed. */
+  openPackId?: PackId | null;
 }
 
 export interface DeckShopConfig {
@@ -48,12 +81,8 @@ export interface DeckShopConfig {
   packOffers: number;
   consumableOffers: number;
   tilePrice: number;
-  packPrice: number;
-  packSize: number;
   /** Chance an individual tile offer comes upgraded. */
   tileModChance: number;
-  /** Chance each tile in a pack comes upgraded. */
-  packModChance: number;
   baseRerollCost: number;
   rerollCostStep: number;
   relicSlots: number;
@@ -67,10 +96,7 @@ export const DEFAULT_DECK_SHOP: DeckShopConfig = {
   packOffers: 1,
   consumableOffers: 1,
   tilePrice: 2,
-  packPrice: 4,
-  packSize: 4,
   tileModChance: 0.2,
-  packModChance: 0.5,
   baseRerollCost: 2,
   rerollCostStep: 1,
   relicSlots: 5,
@@ -95,7 +121,7 @@ function weightedPick<T>(rng: Rng, items: readonly T[], weight: (item: T) => num
 
 const MODS: readonly UpgradeMod[] = ["gold", "glass", "wildcard"];
 
-/** A common fragment, upgraded with probability `modChance`. */
+/** A fragment from `fragments`, upgraded with probability `modChance`. */
 function randomTile(rng: Rng, fragments: readonly [string, number][], modChance: number): TileSpec {
   const text = weightedFragment(rng, fragments);
   if (rng.next() >= modChance) return { text };
@@ -106,7 +132,7 @@ function randomTile(rng: Rng, fragments: readonly [string, number][], modChance:
 export const tileSpecPrice = (spec: TileSpec, config: DeckShopConfig) =>
   config.tilePrice + (spec.mod && spec.mod !== "cursed" ? TILE_MOD_INFO[spec.mod].extraPrice : 0);
 
-export const tileSpecChips = (spec: TileSpec) => tileChips({ id: 0, ...spec });
+export const tileSpecPoints = (spec: TileSpec) => tilePoints({ id: 0, ...spec });
 
 export function createDeckShop(opts: {
   seed: string;
@@ -137,7 +163,13 @@ export function createDeckShop(opts: {
     offers.push({ kind: "tile", ...spec, price: tileSpecPrice(spec, config) });
   }
 
-  for (let i = 0; i < config.packOffers; i++) offers.push({ kind: "pack", size: config.packSize, price: config.packPrice });
+  // Packs and consumables come from their own pools, so they change each visit like everything else.
+  let packPool = PACKS;
+  for (let i = 0; i < config.packOffers && packPool.length > 0; i++) {
+    const pack = weightedPick(rng, packPool, (p) => p.weight);
+    packPool = packPool.filter((p) => p !== pack);
+    offers.push({ kind: "pack", id: pack.id, size: pack.size, price: pack.price });
+  }
   for (const c of rng.shuffle(DECK_CONSUMABLES).slice(0, config.consumableOffers)) {
     offers.push({ kind: "consumable", id: c.id, price: c.price });
   }
@@ -147,7 +179,23 @@ export function createDeckShop(opts: {
     rerolls: opts.rerolls,
     rerollCost: config.baseRerollCost + config.rerollCostStep * opts.rerolls,
     openPack: null,
+    openPackId: null,
   };
+}
+
+/** The fragments a pack type draws its tiles from. */
+function packSource(id: PackId, targets: readonly TargetEntry[]): [string, number][] {
+  switch (id) {
+    case "beginnings":
+      return edgeFragmentFrequency(targets, "start");
+    case "endings":
+      return edgeFragmentFrequency(targets, "end");
+    case "heavy":
+      return heavyFragments(targets);
+    case "standard":
+    case "upgraded":
+      return fragmentFrequency(targets);
+  }
 }
 
 /** The tiles inside a pack; fixed by the seed, so reopening the same save shows the same pack. */
@@ -157,17 +205,17 @@ export function openTilePack(opts: {
   kindIndex: number;
   rerolls: number;
   offerIndex: number;
-  size: number;
+  /** Missing on offers saved before pack types existed. */
+  packId?: PackId;
   targets: readonly TargetEntry[];
-  config?: Partial<DeckShopConfig>;
 }): TileSpec[] {
-  const config = withShopDefaults(opts.config);
+  const pack = getPack(opts.packId);
   const rng = createRng(opts.seed, "pack", opts.round, opts.kindIndex, opts.rerolls, opts.offerIndex);
-  const fragments = fragmentFrequency(opts.targets);
+  const fragments = packSource(pack.id, opts.targets);
   const tiles: TileSpec[] = [];
   const seen = new Set<string>();
-  while (tiles.length < opts.size) {
-    const spec = randomTile(rng, fragments, config.packModChance);
+  for (let guard = 0; tiles.length < pack.size && guard < 500; guard++) {
+    const spec = randomTile(rng, fragments, pack.modChance);
     if (seen.has(spec.text)) continue;
     seen.add(spec.text);
     tiles.push(spec);

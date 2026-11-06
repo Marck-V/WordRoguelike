@@ -11,7 +11,7 @@ import {
   scoreHandWord,
   spellTiles,
   summarizeDeckRun,
-  tileChips,
+  tilePoints,
   type DeckRunState,
   type HandLevelAction,
   type HandLevelState,
@@ -247,7 +247,7 @@ function HandView({ level, interactive, dispatch }: HandViewProps) {
           const isSelected = position >= 0;
           const faceDown = hidden.includes(id);
           const label = [
-            faceDown ? "Face-down tile" : `Tile ${tile.text}, ${tileChips(tile)} chips`,
+            faceDown ? "Face-down tile" : `Tile ${tile.text}, ${tilePoints(tile)} points`,
             !faceDown && tile.mod && MOD_LABEL[tile.mod],
             isSelected && `selected ${position + 1}`,
           ]
@@ -274,7 +274,7 @@ function HandView({ level, interactive, dispatch }: HandViewProps) {
               <TileText tile={tile} faceDown={faceDown} />
               {isSelected && <span className="absolute right-1 top-0.5 text-[10px] font-bold text-accent">{position + 1}</span>}
               {!faceDown && (
-                <span className="absolute bottom-0.5 right-1 text-[10px] font-medium text-muted tabular-nums">{tileChips(tile)}</span>
+                <span className="absolute bottom-0.5 right-1 text-[10px] font-medium text-muted tabular-nums">{tilePoints(tile)}</span>
               )}
             </motion.button>
           );

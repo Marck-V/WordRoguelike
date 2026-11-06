@@ -62,7 +62,7 @@ function Menu({ onView }: { onView(view: View): void }) {
 
       <ul className="max-w-sm text-left text-sm text-muted">
         <li>• Draw a hand of fragment tiles from your deck and play words from it. Discard to draw new tiles.</li>
-        <li>• Words score chips (letter values) × mult (number of tiles). Relics push both higher.</li>
+        <li>• Each tile is worth points (its letter values). A word scores its tiles&apos; points × the number of tiles. Relics push both higher.</li>
         <li>• Clear a level to earn coins. Shape your deck in the shop. Miss a target and the run ends.</li>
       </ul>
     </div>

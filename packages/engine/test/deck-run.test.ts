@@ -3,13 +3,20 @@ import {
   bossForRound,
   computeDeckReward,
   createDeckRun,
+  createDeckShop,
   DEFAULT_DECK_RUN,
   deckLevelKind,
   deckRunReducer,
   deckSellPrice,
   deckTarget,
+  DECK_CONSUMABLES,
+  edgeFragmentFrequency,
   enumerateWords,
+  getPack,
+  openTilePack,
+  tileSpecPoints,
   getRelic,
+  PACKS,
   STARTER_DECKS,
   type DeckRunAction,
   type DeckRunState,
@@ -154,11 +161,13 @@ describe("deck shop", () => {
   it("a pack opens to a choice of tiles; you keep one", () => {
     let run = inShop("pack");
     const index = run.shop!.offers.findIndex((o) => o?.kind === "pack");
+    const offer = run.shop!.offers[index]!;
     run = act(run, { type: "buy", index });
     const pack = run.shop!.openPack!;
-    expect(pack).toHaveLength(DEFAULT_DECK_RUN.shop.packSize);
+    expect(pack).toHaveLength(getPack(offer.kind === "pack" ? offer.id : undefined).size);
     expect(new Set(pack.map((t) => t.text)).size).toBe(pack.length);
-    expect(run.currency).toBe(100 - DEFAULT_DECK_RUN.shop.packPrice);
+    expect(run.currency).toBe(100 - offer.price);
+    expect(run.shop!.openPackId).toBe(offer.kind === "pack" ? offer.id : null);
 
     // Nothing else can happen until the pack is resolved.
     expect(act(run, { type: "reroll-shop" })).toBe(run);
@@ -167,6 +176,7 @@ describe("deck shop", () => {
     const picked = act(run, { type: "pick-pack-tile", index: 2 });
     expect(picked.deck.at(-1)).toEqual({ id: 40, ...pack[2] });
     expect(picked.shop!.openPack).toBeNull();
+    expect(picked.shop!.openPackId).toBeNull();
   });
 
   it("a pack can be skipped, and the same save opens the same pack", () => {
@@ -291,5 +301,98 @@ describe("no word left to play, in a run", () => {
     const saved = act({ ...dead, consumables: ["extra-discard"] }, { type: "use-consumable", index: 0 });
     expect(saved.phase).toBe("level");
     expect(saved.level.discardsLeft).toBe(1);
+  });
+});
+
+describe("packs and consumables change every visit", () => {
+  const visits = (n: number) =>
+    Array.from({ length: n }, (_, i) =>
+      createDeckShop({ seed: "variety", round: Math.floor(i / 3), kindIndex: i % 3, rerolls: 0, ownedRelics: [], targets: ctx.targets }),
+    );
+  const packsOf = (shop: ReturnType<typeof createDeckShop>) => shop.offers.flatMap((o) => (o?.kind === "pack" ? [o] : []));
+  const consumablesOf = (shop: ReturnType<typeof createDeckShop>) => shop.offers.flatMap((o) => (o?.kind === "consumable" ? [o] : []));
+
+  it("offers one pack and one consumable from wide pools", () => {
+    const shops = visits(60);
+    for (const shop of shops) {
+      expect(packsOf(shop)).toHaveLength(1);
+      expect(consumablesOf(shop)).toHaveLength(1);
+    }
+    const packTypes = new Set(shops.flatMap(packsOf).map((p) => p.id));
+    const consumableTypes = new Set(shops.flatMap(consumablesOf).map((c) => c.id));
+    expect(packTypes.size).toBe(PACKS.length);
+    expect(consumableTypes.size).toBe(DECK_CONSUMABLES.length);
+  });
+
+  it("rarely repeats the same pack and consumable pairing back to back", () => {
+    const shops = visits(60);
+    const key = (shop: (typeof shops)[number]) => `${packsOf(shop)[0]!.id}+${consumablesOf(shop)[0]!.id}`;
+    const repeats = shops.slice(1).filter((s, i) => key(s) === key(shops[i]!)).length;
+    expect(repeats).toBeLessThan(8);
+  });
+
+  it("a reroll changes them too", () => {
+    const base = { seed: "variety-reroll", round: 0, kindIndex: 0, ownedRelics: [], targets: ctx.targets };
+    const seen = new Set<string>();
+    for (let rerolls = 0; rerolls < 12; rerolls++) {
+      const shop = createDeckShop({ ...base, rerolls });
+      seen.add(`${packsOf(shop)[0]!.id}+${consumablesOf(shop)[0]!.id}`);
+    }
+    expect(seen.size).toBeGreaterThan(4);
+  });
+
+  it("each pack type draws the kind of tile it promises", () => {
+    const open = (packId: (typeof PACKS)[number]["id"], offerIndex: number) =>
+      openTilePack({ seed: "pack-kinds", round: 0, kindIndex: 0, rerolls: 0, offerIndex, packId, targets: ctx.targets });
+    const starts = new Set(edgeFragmentFrequency(ctx.targets, "start").map(([t]) => t));
+    const ends = new Set(edgeFragmentFrequency(ctx.targets, "end").map(([t]) => t));
+    for (let i = 0; i < 20; i++) {
+      for (const t of open("beginnings", i)) expect(starts.has(t.text)).toBe(true);
+      for (const t of open("endings", i)) expect(ends.has(t.text)).toBe(true);
+      for (const t of open("heavy", i)) expect(tileSpecPoints(t)).toBeGreaterThanOrEqual(6);
+      for (const t of open("upgraded", i)) expect(t.mod).toBeDefined();
+      for (const id of ["standard", "beginnings", "endings", "upgraded", "heavy"] as const) {
+        const tiles = open(id, i);
+        expect(tiles).toHaveLength(getPack(id).size);
+        expect(new Set(tiles.map((t) => t.text)).size).toBe(tiles.length);
+      }
+    }
+  });
+
+  it("an offer saved before pack types existed still opens, as a standard pack", () => {
+    const run = inShop("old-pack");
+    const index = run.shop!.offers.findIndex((o) => o?.kind === "pack");
+    const old = { ...run, shop: { ...run.shop!, offers: run.shop!.offers.map((o) => (o?.kind === "pack" ? ({ kind: "pack", size: 4, price: 4 } as never) : o)) } };
+    const opened = act(old, { type: "buy", index });
+    expect(opened.shop!.openPack).toHaveLength(4);
+    expect(opened.shop!.openPackId).toBe("standard");
+  });
+});
+
+describe("new consumables", () => {
+  const withItem = (id: DeckRunState["consumables"][number]) => ({ ...createDeckRun(ctx, "new-items", "classic"), consumables: [id] });
+
+  it("wider hand adds 2 tiles now and keeps the bigger hand for the whole level", () => {
+    const run = withItem("wider-hand");
+    const after = act(run, { type: "use-consumable", index: 0 });
+    expect(after.level.hand).toHaveLength(run.level.hand.length + 2);
+    expect(after.level.config.handSize).toBe(run.level.config.handSize + 2);
+    expect(after.level.drawPile).toHaveLength(run.level.drawPile.length - 2);
+    // Playing a word refills to the new size.
+    const word = [...enumerateWords(after.level.hand.map((id) => after.level.tiles[id]!.text), ctx.dict, 4).values()][0]![0]!;
+    const played = act(
+      after,
+      ...word.map((i): DeckRunAction => ({ type: "level", action: { type: "select", tileId: after.level.hand[i]! } })),
+      { type: "level", action: { type: "play" } },
+    );
+    expect(played.level.hand).toHaveLength(after.level.config.handSize);
+  });
+
+  it("second wind adds a play and a discard", () => {
+    const run = withItem("second-wind");
+    const after = act(run, { type: "use-consumable", index: 0 });
+    expect(after.level.playsLeft).toBe(run.level.playsLeft + 1);
+    expect(after.level.discardsLeft).toBe(run.level.discardsLeft + 1);
+    expect(after.consumables).toEqual([]);
   });
 });

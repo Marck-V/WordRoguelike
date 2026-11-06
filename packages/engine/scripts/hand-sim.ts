@@ -33,9 +33,9 @@ const LETTER_VALUE: Record<string, number> = {
 /** Mult by tile count; longer chains are rarer in a hand, so they pay more. */
 const TILE_MULT = [0, 1, 2, 3, 4];
 
-const chips = (frag: string) => [...frag].reduce((s, c) => s + (LETTER_VALUE[c] ?? 0), 0);
+const points = (frag: string) => [...frag].reduce((s, c) => s + (LETTER_VALUE[c] ?? 0), 0);
 const wordScore = (hand: readonly string[], path: readonly number[]) =>
-  path.reduce((s, i) => s + chips(hand[i]!), 0) * TILE_MULT[path.length]!;
+  path.reduce((s, i) => s + points(hand[i]!), 0) * TILE_MULT[path.length]!;
 
 // ---------- decks ----------
 

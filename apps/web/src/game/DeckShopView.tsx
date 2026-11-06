@@ -7,11 +7,12 @@ import {
   DECK_CONSUMABLES,
   deckSellPrice,
   getBoss,
+  getPack,
   getRelic,
   LEVEL_KINDS,
   TILE_MOD_INFO,
-  tileChips,
-  tileSpecChips,
+  tilePoints,
+  tileSpecPoints,
   withShopDefaults,
   type DeckRunAction,
   type DeckRunState,
@@ -24,7 +25,7 @@ import { ActionButton, MOD_STYLE, TileText } from "./LevelView";
 
 const NO_TRIGGERS = new Set<string>();
 
-/** "Gold: Its chips count double." for upgraded tiles, nothing for plain ones. */
+/** "Gold: Its points count double." for upgraded tiles, nothing for plain ones. */
 function modLine(spec: TileSpec) {
   if (!spec.mod || spec.mod === "cursed") return null;
   const info = TILE_MOD_INFO[spec.mod];
@@ -41,7 +42,7 @@ function TileFace({ spec, size = "md" }: { spec: TileSpec; size?: "sm" | "md" })
       } ${spec.mod ? MOD_STYLE[spec.mod] : "border-tile-border bg-tile"}`}
     >
       <TileText tile={tile} />
-      <span className="absolute bottom-0 right-1 text-[10px] font-medium text-muted">{tileSpecChips(spec)}</span>
+      <span className="absolute bottom-0 right-1 text-[10px] font-medium text-muted">{tileSpecPoints(spec)}</span>
     </span>
   );
 }
@@ -57,12 +58,14 @@ function OfferBody({ offer }: { offer: DeckShopOffer }) {
       return (
         <div className="flex flex-col items-center gap-1.5 text-center">
           <TileFace spec={offer} />
-          <div className="text-[10px] uppercase tracking-wide text-muted">{tileSpecChips(offer)} chips</div>
+          <div className="text-[10px] uppercase tracking-wide text-muted">{tileSpecPoints(offer)} points</div>
           <p className="min-h-8 text-[11px] leading-tight text-muted">{modLine(offer) ?? "Plain tile"}</p>
         </div>
       );
-    case "pack":
-      return <Body title="Tile pack" tag="pack" text={`Open to see ${offer.size} tiles, often upgraded. Keep one of them.`} />;
+    case "pack": {
+      const p = getPack(offer.id);
+      return <Body title={p.name} tag="pack" text={`${p.description} Keep one of them.`} />;
+    }
     case "consumable": {
       const c = DECK_CONSUMABLES.find((x) => x.id === offer.id)!;
       return <Body title={c.name} tag="consumable" text={c.description} />;
@@ -159,7 +162,14 @@ export function DeckShopView({ run, act }: { run: DeckRunState; act(action: Deck
         <span className="text-sm text-muted">Every tile you add makes the rest rarer to draw</span>
       </div>
 
-      {pack && <PackChoice pack={pack} onPick={(index) => act({ type: "pick-pack-tile", index })} onSkip={() => act({ type: "skip-pack" })} />}
+      {pack && (
+        <PackChoice
+          name={getPack(shop.openPackId ?? undefined).name}
+          pack={pack}
+          onPick={(index) => act({ type: "pick-pack-tile", index })}
+          onSkip={() => act({ type: "skip-pack" })}
+        />
+      )}
 
       <div className={`flex flex-col gap-3 ${pack ? "pointer-events-none opacity-40" : ""}`} aria-hidden={pack ? true : undefined}>
         <SectionLabel>Relics</SectionLabel>
@@ -210,16 +220,16 @@ export function DeckShopView({ run, act }: { run: DeckRunState; act(action: Deck
   );
 }
 
-function PackChoice({ pack, onPick, onSkip }: { pack: TileSpec[]; onPick(index: number): void; onSkip(): void }) {
+function PackChoice({ name, pack, onPick, onSkip }: { name: string; pack: TileSpec[]; onPick(index: number): void; onSkip(): void }) {
   return (
     <motion.section
       initial={{ opacity: 0, scale: 0.94 }}
       animate={{ opacity: 1, scale: 1 }}
       className="flex flex-col gap-3 rounded-xl border-2 border-violet-500/60 bg-violet-500/10 p-4"
-      aria-label="Tile pack"
+      aria-label={name}
     >
       <div className="flex items-baseline justify-between">
-        <h3 className="font-bold">Tile pack: keep one</h3>
+        <h3 className="font-bold">{name}: keep one</h3>
         <button onClick={onSkip} className="text-sm text-muted underline-offset-2 hover:underline">
           Skip
         </button>
@@ -232,7 +242,7 @@ function PackChoice({ pack, onPick, onSkip }: { pack: TileSpec[]; onPick(index: 
             animate={{ opacity: 1, y: 0, transition: { delay: i * 0.06 } }}
             whileTap={{ scale: 0.95 }}
             onClick={() => onPick(i)}
-            aria-label={`Keep ${spec.text}, ${tileSpecChips(spec)} chips${spec.mod ? `, ${spec.mod}` : ""}`}
+            aria-label={`Keep ${spec.text}, ${tileSpecPoints(spec)} points${spec.mod ? `, ${spec.mod}` : ""}`}
             className="flex flex-col items-center gap-1 rounded-lg bg-surface p-2 hover:ring-2 hover:ring-accent focus-visible:outline-2 focus-visible:outline-accent"
           >
             <TileFace spec={spec} />
@@ -254,13 +264,13 @@ function DeckList({ deck }: { deck: Tile[] }) {
         {sorted.map((tile) => (
           <span
             key={tile.id}
-            aria-label={`${tile.text}, ${tileChips(tile)} chips${tile.mod ? `, ${tile.mod}` : ""}`}
+            aria-label={`${tile.text}, ${tilePoints(tile)} points${tile.mod ? `, ${tile.mod}` : ""}`}
             className={`relative grid h-10 place-items-center rounded-md border-2 text-sm font-semibold ${
               tile.mod ? MOD_STYLE[tile.mod] : "border-tile-border bg-tile"
             }`}
           >
             <TileText tile={tile} />
-            <span className="absolute bottom-0 right-0.5 text-[9px] font-medium text-muted">{tileChips(tile)}</span>
+            <span className="absolute bottom-0 right-0.5 text-[9px] font-medium text-muted">{tilePoints(tile)}</span>
           </span>
         ))}
       </div>

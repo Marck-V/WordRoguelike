@@ -20,6 +20,7 @@ import {
 import {
   createDeckShop,
   DEFAULT_DECK_SHOP,
+  getPack,
   openTilePack,
   withShopDefaults,
   type DeckConsumableId,
@@ -155,7 +156,7 @@ export function createDeckRun(
 }
 
 /** Consumables that can still get a player out of a hand with no word and no discards. */
-const RESCUES: readonly DeckConsumableId[] = ["extra-discard", "mulligan"];
+const RESCUES: readonly DeckConsumableId[] = ["extra-discard", "mulligan", "wider-hand", "second-wind"];
 
 /**
  * Ends the level at once if it starts or changes into a position with no way
@@ -231,6 +232,16 @@ function useConsumable(level: HandLevelState, id: DeckConsumableId): HandLevelSt
         selected: [],
       };
     }
+    case "wider-hand": {
+      // The bigger hand lasts the whole level, since refills draw up to the new size.
+      const handSize = level.config.handSize + 2;
+      const hand = level.hand.slice();
+      const drawPile = level.drawPile.slice();
+      while (hand.length < handSize && drawPile.length > 0) hand.push(drawPile.shift()!);
+      return { ...level, config: { ...level.config, handSize }, hand, drawPile };
+    }
+    case "second-wind":
+      return { ...level, playsLeft: level.playsLeft + 1, discardsLeft: level.discardsLeft + 1 };
   }
 }
 
@@ -307,11 +318,10 @@ export function deckRunReducer(run: DeckRunState, action: DeckRunAction, ctx: De
             kindIndex: run.kindIndex,
             rerolls: shop.rerolls,
             offerIndex: action.index,
-            size: offer.size,
+            packId: offer.id,
             targets: ctx.targets,
-            config: run.config.shop,
           });
-          return { ...next, shop: { ...next.shop!, openPack } };
+          return { ...next, shop: { ...next.shop!, openPack, openPackId: getPack(offer.id).id } };
         }
         default:
           // An offer kind this version no longer sells (from an older save).
@@ -322,12 +332,12 @@ export function deckRunReducer(run: DeckRunState, action: DeckRunAction, ctx: De
     case "pick-pack-tile": {
       const spec = run.shop?.openPack?.[action.index];
       if (run.phase !== "shop" || !spec) return run;
-      return addTile({ ...run, shop: { ...run.shop!, openPack: null } }, spec);
+      return addTile({ ...run, shop: { ...run.shop!, openPack: null, openPackId: null } }, spec);
     }
 
     case "skip-pack": {
       if (run.phase !== "shop" || !run.shop?.openPack) return run;
-      return { ...run, shop: { ...run.shop, openPack: null } };
+      return { ...run, shop: { ...run.shop, openPack: null, openPackId: null } };
     }
 
     case "sell-relic": {

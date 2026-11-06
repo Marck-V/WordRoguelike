@@ -8,7 +8,7 @@ import {
   enumerateWords,
   handLevelReducer,
   scoreHandWord,
-  tileChips,
+  tilePoints,
   type DeckRunContext,
   type DeckRunState,
   type Dictionary,
@@ -115,8 +115,8 @@ export function playRunLevel(run: DeckRunState, ctx: DeckRunContext) {
 
 const MULT = [0, 1, 2, 3, 4];
 
-/** A tile's chips with its upgrade priced in, for quick scoring without relics. */
-const modChips = (t: Tile) => tileChips(t) * (t.mod === "gold" ? 2 : 1) + (t.mod === "glass" ? 3 : 0);
+/** A tile's points with its upgrade priced in, for quick scoring without relics. */
+const modPoints = (t: Tile) => tilePoints(t) * (t.mod === "gold" ? 2 : 1) + (t.mod === "glass" ? 3 : 0);
 
 /**
  * How useful each tile is in `deck`: deal many random hands, and credit every
@@ -141,7 +141,7 @@ export function tileUsefulness(
     for (const paths of enumerateWords(texts, dict, 4).values()) {
       let best: { ids: number[]; score: number } | null = null;
       for (const path of paths) {
-        const score = path.reduce((n, i) => n + modChips(byId.get(hand[i]!)!), 0) * MULT[path.length]!;
+        const score = path.reduce((n, i) => n + modPoints(byId.get(hand[i]!)!), 0) * MULT[path.length]!;
         if (!best || score > best.score) best = { ids: path.map((i) => hand[i]!), score };
       }
       if (best) options.push(best);

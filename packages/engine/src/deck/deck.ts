@@ -10,8 +10,8 @@ export const LETTER_VALUE: Readonly<Record<string, number>> = {
   n: 1, o: 1, p: 3, q: 10, r: 1, s: 1, t: 1, u: 1, v: 4, w: 4, x: 8, y: 4, z: 10,
 };
 
-/** Chips a tile adds to a word: the sum of its letter values. */
-export const tileChips = (tile: Tile) => [...tile.text].reduce((s, c) => s + (LETTER_VALUE[c] ?? 0), 0);
+/** Points a tile adds to a word: the sum of its letter values. */
+export const tilePoints = (tile: Tile) => [...tile.text].reduce((s, c) => s + (LETTER_VALUE[c] ?? 0), 0);
 
 export type StarterDeckId = "classic" | "gerund" | "latinate" | "prefixer" | "grab-bag";
 
@@ -102,4 +102,26 @@ export function buildStarterDeck(id: StarterDeckId, targets: readonly TargetEntr
     texts = Array.from({ length: STARTER_DECK_WORDS * 4 }, () => weightedFragment(rng, entries));
   }
   return texts.map((text, id) => ({ id, text }));
+}
+
+/** Fragments by how often they begin or end a target's best split, most common first. */
+export function edgeFragmentFrequency(
+  targets: readonly TargetEntry[],
+  edge: "start" | "end",
+  limit = 60,
+): [string, number][] {
+  const freq = new Map<string, number>();
+  for (const t of targets) {
+    const split = t.splits[0];
+    const fragment = edge === "start" ? split?.[0] : split?.[split.length - 1];
+    if (fragment) freq.set(fragment, (freq.get(fragment) ?? 0) + 1);
+  }
+  return [...freq].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, limit);
+}
+
+/** Common fragments worth at least `min` points, for packs of high-scoring tiles. */
+export function heavyFragments(targets: readonly TargetEntry[], min = 6, limit = 60): [string, number][] {
+  return fragmentFrequency(targets, 1000)
+    .filter(([text]) => tilePoints({ id: 0, text }) >= min)
+    .slice(0, limit);
 }
