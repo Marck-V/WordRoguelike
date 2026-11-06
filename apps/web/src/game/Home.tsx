@@ -69,24 +69,59 @@ function Menu({ onView }: { onView(view: View): void }) {
   );
 }
 
+/**
+ * In-page confirmation. Used instead of window.confirm, which some browsers
+ * (including embedded ones) block and silently answer "cancel".
+ */
+function ConfirmPanel(props: { message: string; confirmLabel: string; danger?: boolean; onConfirm(): void; onCancel(): void }) {
+  return (
+    <div role="alertdialog" aria-label={props.message} className="flex flex-col gap-3 rounded-xl border-2 border-bad/50 bg-bad/10 p-4">
+      <p className="text-sm">{props.message}</p>
+      <div className="flex gap-2">
+        <ActionButton onClick={props.onCancel}>Cancel</ActionButton>
+        <button
+          onClick={props.onConfirm}
+          autoFocus
+          className={`h-11 rounded-lg px-4 font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+            props.danger ? "bg-bad" : "bg-accent"
+          }`}
+        >
+          {props.confirmLabel}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** A deck id, or "board" for the original mode. */
+type DeckChoice = StarterDeckId | "board";
+
 function DeckPicker({ onBack }: { onBack(): void }) {
   const { save, startRun } = useGame();
   const active = save.activeRun;
+  const [pending, setPending] = useState<DeckChoice | null>(null);
 
-  const start = (deck?: StarterDeckId) => {
-    if (active && !window.confirm("Start a new run? Your current run will end and count as abandoned.")) return;
-    startRun(deck);
-  };
+  const start = (choice: DeckChoice) => startRun(choice === "board" ? undefined : choice);
+  // With a run in progress, ask first: starting over abandons it.
+  const choose = (choice: DeckChoice) => (active ? setPending(choice) : start(choice));
 
   return (
     <>
       <Header title="Choose a deck" onBack={onBack} />
       <p className="-mt-3 text-sm text-muted">Each deck is 40 fragment tiles built around a kind of word, with its own perk.</p>
+      {pending && (
+        <ConfirmPanel
+          message={`Start a new ${pending === "board" ? "board-mode" : getStarterDeck(pending).name} run? Your current run will end and count as abandoned.`}
+          confirmLabel="Start new run"
+          onConfirm={() => start(pending)}
+          onCancel={() => setPending(null)}
+        />
+      )}
       <div className="grid gap-2">
         {STARTER_DECKS.map((d) => (
           <button
             key={d.id}
-            onClick={() => start(d.id)}
+            onClick={() => choose(d.id)}
             className="rounded-xl border-2 border-tile-border bg-surface p-4 text-left hover:border-accent focus-visible:outline-2 focus-visible:outline-accent"
           >
             <div className="font-semibold">{d.name}</div>
@@ -94,7 +129,7 @@ function DeckPicker({ onBack }: { onBack(): void }) {
           </button>
         ))}
       </div>
-      <button onClick={() => start()} className="self-center text-sm text-muted underline-offset-2 hover:underline">
+      <button onClick={() => choose("board")} className="self-center text-sm text-muted underline-offset-2 hover:underline">
         Or play the original board mode
       </button>
     </>
@@ -187,10 +222,17 @@ function SettingsView({ onBack }: { onBack(): void }) {
     setMessage({ text: "Save downloaded." });
   };
 
-  const onImportFile = async (file: File | undefined) => {
+  /** A file chosen for import, waiting for confirmation. */
+  const [pendingImport, setPendingImport] = useState<File | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const onImportFile = (file: File | undefined) => {
     if (fileInput.current) fileInput.current.value = "";
-    if (!file) return;
-    if (!window.confirm("Importing replaces all progress on this device, including any run in progress. Continue?")) return;
+    if (file) setPendingImport(file);
+  };
+
+  const runImport = async (file: File) => {
+    setPendingImport(null);
     const result = await importSave(await file.text());
     setMessage(
       result.ok
@@ -199,8 +241,8 @@ function SettingsView({ onBack }: { onBack(): void }) {
     );
   };
 
-  const onDelete = async () => {
-    if (!window.confirm("Delete your run in progress, history, stats and settings on this device? This can't be undone.")) return;
+  const runDelete = async () => {
+    setConfirmDelete(false);
     await deleteAllData();
     setMessage({ text: "All local data deleted." });
   };
@@ -254,12 +296,30 @@ function SettingsView({ onBack }: { onBack(): void }) {
             type="file"
             accept="application/json,.json"
             className="hidden"
-            onChange={(e) => void onImportFile(e.target.files?.[0])}
+            onChange={(e) => onImportFile(e.target.files?.[0])}
           />
         </div>
-        <button onClick={() => void onDelete()} className="self-start text-sm text-bad underline-offset-2 hover:underline">
-          Delete all local data
-        </button>
+        {pendingImport && (
+          <ConfirmPanel
+            message={`Import "${pendingImport.name}"? This replaces all progress on this device, including any run in progress.`}
+            confirmLabel="Import"
+            onConfirm={() => void runImport(pendingImport)}
+            onCancel={() => setPendingImport(null)}
+          />
+        )}
+        {confirmDelete ? (
+          <ConfirmPanel
+            message="Delete your run in progress, history, stats and settings on this device? This can't be undone."
+            confirmLabel="Delete everything"
+            danger
+            onConfirm={() => void runDelete()}
+            onCancel={() => setConfirmDelete(false)}
+          />
+        ) : (
+          <button onClick={() => setConfirmDelete(true)} className="self-start text-sm text-bad underline-offset-2 hover:underline">
+            Delete all local data
+          </button>
+        )}
         {message && (
           <p role="status" className={`text-sm ${message.bad ? "text-bad" : "text-good"}`}>
             {message.text}

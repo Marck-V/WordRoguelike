@@ -9,7 +9,16 @@ import { createRng } from "../rng";
 import { LEVEL_KINDS, type LevelKind, type LevelResult, type Reward, type RunSummary } from "../run";
 import { buildStarterDeck, getStarterDeck, type StarterDeckId } from "./deck";
 import { createHandLevel, DEFAULT_HAND_LEVEL, handLevelReducer, type HandLevelAction, type HandLevelConfig, type HandLevelState } from "./level";
-import { createDeckShop, DEFAULT_DECK_SHOP, type DeckConsumableId, type DeckShopConfig, type DeckShopState } from "./shop";
+import {
+  createDeckShop,
+  DEFAULT_DECK_SHOP,
+  openTilePack,
+  withShopDefaults,
+  type DeckConsumableId,
+  type DeckShopConfig,
+  type DeckShopState,
+  type TileSpec,
+} from "./shop";
 
 export interface DeckRunConfig {
   rounds: number;
@@ -21,8 +30,8 @@ export interface DeckRunConfig {
   kindTargetMult: Record<LevelKind, number>;
   clearReward: Record<LevelKind, number>;
   rewardPerPlayLeft: number;
-  overkillStep: number;
-  maxOverkillReward: number;
+  /** Points over the target per extra coin. */
+  overkillPointsPerCoin: number;
   shop: DeckShopConfig;
 }
 
@@ -34,8 +43,7 @@ export const DEFAULT_DECK_RUN: DeckRunConfig = {
   kindTargetMult: { small: 1, big: 1.35, boss: 1.7 },
   clearReward: { small: 3, big: 4, boss: 5 },
   rewardPerPlayLeft: 1,
-  overkillStep: 0.5,
-  maxOverkillReward: 3,
+  overkillPointsPerCoin: 10,
   shop: DEFAULT_DECK_SHOP,
 };
 
@@ -63,10 +71,11 @@ export type DeckRunAction =
   | { type: "level"; action: HandLevelAction }
   | { type: "use-consumable"; index: number }
   | { type: "continue" }
-  /** `tileId` picks the deck tile for an upgrade offer. */
-  | { type: "buy"; index: number; tileId?: number }
+  /** Buying a pack opens it; then pick one of its tiles or skip. */
+  | { type: "buy"; index: number }
+  | { type: "pick-pack-tile"; index: number }
+  | { type: "skip-pack" }
   | { type: "sell-relic"; index: number }
-  | { type: "remove-tile"; tileId: number }
   | { type: "reroll-shop" }
   | { type: "leave-shop" };
 
@@ -137,8 +146,9 @@ export function createDeckRun(
 export function computeDeckReward(config: DeckRunConfig, kind: LevelKind, level: HandLevelState): Reward {
   const clear = config.clearReward[kind];
   const submissionsLeft = level.playsLeft * config.rewardPerPlayLeft;
-  const overkillShare = (level.score - level.targetScore) / level.targetScore;
-  const overkill = Math.min(config.maxOverkillReward, Math.max(0, Math.floor(overkillShare / config.overkillStep)));
+  // Runs saved before this setting existed fall back to the default.
+  const perCoin = config.overkillPointsPerCoin ?? DEFAULT_DECK_RUN.overkillPointsPerCoin;
+  const overkill = Math.max(0, Math.floor((level.score - level.targetScore) / perCoin));
   const relics = level.relics.reduce(
     (sum, id) => sum + (getRelic(id).onLevelEnd?.({ submissionsLeft: level.playsLeft }).coins ?? 0),
     0,
@@ -204,13 +214,17 @@ function useConsumable(level: HandLevelState, id: DeckConsumableId): HandLevelSt
 const isFinalLevel = (run: DeckRunState) =>
   run.round === run.config.rounds - 1 && run.kindIndex === LEVEL_KINDS.length - 1;
 
-function openShop(run: DeckRunState, ctx: DeckRunContext, rerolls: number, removals: number): DeckShopState {
+/** Adds a new tile to the deck with the next free id. */
+function addTile(run: DeckRunState, spec: TileSpec): DeckRunState {
+  return { ...run, deck: [...run.deck, { id: run.nextTileId, ...spec }], nextTileId: run.nextTileId + 1 };
+}
+
+function openShop(run: DeckRunState, ctx: DeckRunContext, rerolls: number): DeckShopState {
   return createDeckShop({
     seed: run.seed,
     round: run.round,
     kindIndex: run.kindIndex,
     rerolls,
-    removals,
     ownedRelics: run.relics,
     targets: ctx.targets,
     config: run.config.shop,
@@ -236,13 +250,14 @@ export function deckRunReducer(run: DeckRunState, action: DeckRunAction, ctx: De
     case "continue": {
       if (run.phase !== "cleared") return run;
       if (isFinalLevel(run)) return { ...run, phase: "won" };
-      return { ...run, phase: "shop", shop: openShop(run, ctx, 0, 0) };
+      return { ...run, phase: "shop", shop: openShop(run, ctx, 0) };
     }
 
     case "buy": {
       const shop = run.shop;
       const offer = shop?.offers[action.index];
-      if (run.phase !== "shop" || !shop || !offer || offer.price > run.currency) return run;
+      if (run.phase !== "shop" || !shop || shop.openPack || !offer || offer.price > run.currency) return run;
+      const slots = withShopDefaults(run.config.shop);
       const next: DeckRunState = {
         ...run,
         currency: run.currency - offer.price,
@@ -250,23 +265,43 @@ export function deckRunReducer(run: DeckRunState, action: DeckRunAction, ctx: De
       };
       switch (offer.kind) {
         case "relic":
-          if (run.relics.length >= run.config.shop.relicSlots) return run;
+          if (run.relics.length >= slots.relicSlots) return run;
           return { ...next, relics: [...run.relics, offer.id] };
         case "consumable":
-          if (run.consumables.length >= run.config.shop.consumableSlots) return run;
+          if (run.consumables.length >= slots.consumableSlots) return run;
           return { ...next, consumables: [...run.consumables, offer.id] };
-        case "tile":
-          return { ...next, deck: [...run.deck, { id: run.nextTileId, text: offer.text }], nextTileId: run.nextTileId + 1 };
-        case "upgrade": {
-          const target = run.deck.find((t) => t.id === action.tileId);
-          if (!target) return run;
-          const upgraded: Tile = { ...target, mod: offer.id };
-          if (offer.id === "wildcard") {
-            upgraded.wildIndex = createRng(run.seed, "wild", target.id).int(target.text.length);
-          } else delete upgraded.wildIndex;
-          return { ...next, deck: run.deck.map((t) => (t.id === target.id ? upgraded : t)) };
+        case "tile": {
+          const { kind: _kind, price: _price, ...spec } = offer;
+          return addTile(next, spec);
         }
+        case "pack": {
+          const openPack = openTilePack({
+            seed: run.seed,
+            round: run.round,
+            kindIndex: run.kindIndex,
+            rerolls: shop.rerolls,
+            offerIndex: action.index,
+            size: offer.size,
+            targets: ctx.targets,
+            config: run.config.shop,
+          });
+          return { ...next, shop: { ...next.shop!, openPack } };
+        }
+        default:
+          // An offer kind this version no longer sells (from an older save).
+          return run;
       }
+    }
+
+    case "pick-pack-tile": {
+      const spec = run.shop?.openPack?.[action.index];
+      if (run.phase !== "shop" || !spec) return run;
+      return addTile({ ...run, shop: { ...run.shop!, openPack: null } }, spec);
+    }
+
+    case "skip-pack": {
+      if (run.phase !== "shop" || !run.shop?.openPack) return run;
+      return { ...run, shop: { ...run.shop, openPack: null } };
     }
 
     case "sell-relic": {
@@ -279,30 +314,13 @@ export function deckRunReducer(run: DeckRunState, action: DeckRunAction, ctx: De
       };
     }
 
-    case "remove-tile": {
-      const shop = run.shop;
-      if (run.phase !== "shop" || !shop || shop.removeCost > run.currency) return run;
-      if (run.deck.length <= run.config.shop.minDeckSize || !run.deck.some((t) => t.id === action.tileId)) return run;
-      const removals = shop.removals + 1;
-      return {
-        ...run,
-        currency: run.currency - shop.removeCost,
-        deck: run.deck.filter((t) => t.id !== action.tileId),
-        shop: {
-          ...shop,
-          removals,
-          removeCost: run.config.shop.baseRemoveCost + run.config.shop.removeCostStep * removals,
-        },
-      };
-    }
-
     case "reroll-shop": {
       const shop = run.shop;
-      if (run.phase !== "shop" || !shop || shop.rerollCost > run.currency) return run;
+      if (run.phase !== "shop" || !shop || shop.openPack || shop.rerollCost > run.currency) return run;
       return {
         ...run,
         currency: run.currency - shop.rerollCost,
-        shop: openShop(run, ctx, shop.rerolls + 1, shop.removals),
+        shop: openShop(run, ctx, shop.rerolls + 1),
       };
     }
 

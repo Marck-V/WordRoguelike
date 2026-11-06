@@ -1,10 +1,11 @@
-// The deck-mode shop: relics, new tiles for the deck, upgrades applied to a
-// tile the player picks, consumables, and paid tile removal.
-import type { TargetEntry } from "../board/types";
+// The deck-mode shop: relics, individual tiles and a tile pack for the deck,
+// and consumables. Deck-building comes from choosing what to add; there is
+// no way to remove tiles, so every addition is a trade-off against dilution.
+import type { Tile, TargetEntry } from "../board/types";
 import type { UpgradeMod } from "../items";
 import { relicsFor, type Rarity } from "../relics";
 import { createRng, type Rng } from "../rng";
-import { fragmentFrequency, weightedFragment } from "./deck";
+import { fragmentFrequency, tileChips, weightedFragment } from "./deck";
 
 export type DeckConsumableId = "extra-play" | "extra-discard" | "mulligan";
 
@@ -14,18 +15,22 @@ export const DECK_CONSUMABLES: readonly { id: DeckConsumableId; name: string; de
   { id: "mulligan", name: "Mulligan", description: "Swap your whole hand for new tiles without using a discard.", price: 3 },
 ];
 
-export const DECK_UPGRADES: readonly { id: UpgradeMod; name: string; description: string; price: number }[] = [
-  { id: "gold", name: "Gild", description: "Make one of your tiles gold: its chips count double.", price: 3 },
-  { id: "glass", name: "Glaze", description: "Make one of your tiles glass: +6 bonus, but it breaks when played.", price: 2 },
-  { id: "wildcard", name: "Wild", description: "Make one of your tiles wild: one of its letters matches any letter.", price: 4 },
-];
+/** What an upgraded tile does, and what the upgrade adds to its price. */
+export const TILE_MOD_INFO: Readonly<Record<UpgradeMod, { name: string; description: string; extraPrice: number }>> = {
+  gold: { name: "Gold", description: "Its chips count double.", extraPrice: 2 },
+  glass: { name: "Glass", description: "+6 bonus, but it breaks when played.", extraPrice: 1 },
+  wildcard: { name: "Wild", description: "One of its letters matches any letter.", extraPrice: 3 },
+};
+
+/** A tile not yet in the deck; it gets an id when added. */
+export type TileSpec = Omit<Tile, "id">;
 
 export type DeckShopOffer =
   | { kind: "relic"; id: string; price: number }
-  /** A new tile for the deck. */
-  | { kind: "tile"; text: string; price: number }
-  /** An upgrade for a deck tile chosen when buying. */
-  | { kind: "upgrade"; id: UpgradeMod; price: number }
+  /** One tile for the deck, possibly upgraded. */
+  | ({ kind: "tile"; price: number } & TileSpec)
+  /** Opens to show several tiles; the player keeps one. */
+  | { kind: "pack"; size: number; price: number }
   | { kind: "consumable"; id: DeckConsumableId; price: number };
 
 export interface DeckShopState {
@@ -33,43 +38,53 @@ export interface DeckShopState {
   offers: (DeckShopOffer | null)[];
   rerolls: number;
   rerollCost: number;
-  /** Tiles removed this visit; each removal costs more. */
-  removals: number;
-  removeCost: number;
+  /** Tiles shown by an opened pack, waiting for the player to pick one or skip. */
+  openPack: TileSpec[] | null;
 }
 
 export interface DeckShopConfig {
   relicOffers: number;
   tileOffers: number;
-  upgradeOffers: number;
+  packOffers: number;
   consumableOffers: number;
   tilePrice: number;
+  packPrice: number;
+  packSize: number;
+  /** Chance an individual tile offer comes upgraded. */
+  tileModChance: number;
+  /** Chance each tile in a pack comes upgraded. */
+  packModChance: number;
   baseRerollCost: number;
   rerollCostStep: number;
-  baseRemoveCost: number;
-  removeCostStep: number;
   relicSlots: number;
   consumableSlots: number;
-  /** Removal stops at this deck size, so the deck can't be thinned to nothing. */
-  minDeckSize: number;
   rarityWeights: Record<Rarity, number>;
 }
 
 export const DEFAULT_DECK_SHOP: DeckShopConfig = {
   relicOffers: 2,
-  tileOffers: 2,
-  upgradeOffers: 1,
+  tileOffers: 3,
+  packOffers: 1,
   consumableOffers: 1,
   tilePrice: 2,
+  packPrice: 4,
+  packSize: 4,
+  tileModChance: 0.2,
+  packModChance: 0.5,
   baseRerollCost: 2,
   rerollCostStep: 1,
-  baseRemoveCost: 2,
-  removeCostStep: 1,
   relicSlots: 5,
   consumableSlots: 2,
-  minDeckSize: 24,
   rarityWeights: { common: 6, uncommon: 3, rare: 1 },
 };
+
+/**
+ * Saved runs keep the shop config they started with; fill in fields added
+ * since. Configs from before tile packs (they had `upgradeOffers`) describe a
+ * shop that no longer exists, so those runs get the current layout.
+ */
+export const withShopDefaults = (config: Partial<DeckShopConfig> | undefined): DeckShopConfig =>
+  config && "upgradeOffers" in config ? DEFAULT_DECK_SHOP : { ...DEFAULT_DECK_SHOP, ...config };
 
 function weightedPick<T>(rng: Rng, items: readonly T[], weight: (item: T) => number): T {
   const total = items.reduce((sum, item) => sum + weight(item), 0);
@@ -78,17 +93,31 @@ function weightedPick<T>(rng: Rng, items: readonly T[], weight: (item: T) => num
   return items[items.length - 1]!;
 }
 
+const MODS: readonly UpgradeMod[] = ["gold", "glass", "wildcard"];
+
+/** A common fragment, upgraded with probability `modChance`. */
+function randomTile(rng: Rng, fragments: readonly [string, number][], modChance: number): TileSpec {
+  const text = weightedFragment(rng, fragments);
+  if (rng.next() >= modChance) return { text };
+  const mod = rng.pick(MODS);
+  return mod === "wildcard" ? { text, mod, wildIndex: rng.int(text.length) } : { text, mod };
+}
+
+export const tileSpecPrice = (spec: TileSpec, config: DeckShopConfig) =>
+  config.tilePrice + (spec.mod && spec.mod !== "cursed" ? TILE_MOD_INFO[spec.mod].extraPrice : 0);
+
+export const tileSpecChips = (spec: TileSpec) => tileChips({ id: 0, ...spec });
+
 export function createDeckShop(opts: {
   seed: string;
   round: number;
   kindIndex: number;
   rerolls: number;
-  removals: number;
   ownedRelics: readonly string[];
   targets: readonly TargetEntry[];
-  config?: DeckShopConfig;
+  config?: Partial<DeckShopConfig>;
 }): DeckShopState {
-  const config = opts.config ?? DEFAULT_DECK_SHOP;
+  const config = withShopDefaults(opts.config);
   const rng = createRng(opts.seed, "deck-shop", opts.round, opts.kindIndex, opts.rerolls);
   const offers: DeckShopOffer[] = [];
 
@@ -102,15 +131,13 @@ export function createDeckShop(opts: {
   const fragments = fragmentFrequency(opts.targets);
   const offered = new Set<string>();
   while (offers.filter((o) => o.kind === "tile").length < config.tileOffers) {
-    const text = weightedFragment(rng, fragments);
-    if (offered.has(text)) continue;
-    offered.add(text);
-    offers.push({ kind: "tile", text, price: config.tilePrice });
+    const spec = randomTile(rng, fragments, config.tileModChance);
+    if (offered.has(spec.text)) continue;
+    offered.add(spec.text);
+    offers.push({ kind: "tile", ...spec, price: tileSpecPrice(spec, config) });
   }
 
-  for (const u of rng.shuffle(DECK_UPGRADES).slice(0, config.upgradeOffers)) {
-    offers.push({ kind: "upgrade", id: u.id, price: u.price });
-  }
+  for (let i = 0; i < config.packOffers; i++) offers.push({ kind: "pack", size: config.packSize, price: config.packPrice });
   for (const c of rng.shuffle(DECK_CONSUMABLES).slice(0, config.consumableOffers)) {
     offers.push({ kind: "consumable", id: c.id, price: c.price });
   }
@@ -119,7 +146,31 @@ export function createDeckShop(opts: {
     offers,
     rerolls: opts.rerolls,
     rerollCost: config.baseRerollCost + config.rerollCostStep * opts.rerolls,
-    removals: opts.removals,
-    removeCost: config.baseRemoveCost + config.removeCostStep * opts.removals,
+    openPack: null,
   };
+}
+
+/** The tiles inside a pack; fixed by the seed, so reopening the same save shows the same pack. */
+export function openTilePack(opts: {
+  seed: string;
+  round: number;
+  kindIndex: number;
+  rerolls: number;
+  offerIndex: number;
+  size: number;
+  targets: readonly TargetEntry[];
+  config?: Partial<DeckShopConfig>;
+}): TileSpec[] {
+  const config = withShopDefaults(opts.config);
+  const rng = createRng(opts.seed, "pack", opts.round, opts.kindIndex, opts.rerolls, opts.offerIndex);
+  const fragments = fragmentFrequency(opts.targets);
+  const tiles: TileSpec[] = [];
+  const seen = new Set<string>();
+  while (tiles.length < opts.size) {
+    const spec = randomTile(rng, fragments, config.packModChance);
+    if (seen.has(spec.text)) continue;
+    seen.add(spec.text);
+    tiles.push(spec);
+  }
+  return tiles;
 }

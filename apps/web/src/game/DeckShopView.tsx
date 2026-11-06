@@ -1,57 +1,98 @@
 "use client";
 
-import { useState } from "react";
+import { motion } from "motion/react";
 import {
   bossForRound,
   bossRule,
   DECK_CONSUMABLES,
-  DECK_UPGRADES,
   deckSellPrice,
   getBoss,
   getRelic,
   LEVEL_KINDS,
+  TILE_MOD_INFO,
   tileChips,
+  tileSpecChips,
   type DeckRunAction,
   type DeckRunState,
   type DeckShopOffer,
   type Tile,
+  type TileSpec,
 } from "@wr/engine";
 import { ConsumableBar, RARITY_STYLE, RelicBar } from "./Inventory";
 import { ActionButton, MOD_STYLE, TileText } from "./LevelView";
 
 const NO_TRIGGERS = new Set<string>();
 
-/** A shop action waiting for the player to pick a deck tile. */
-type Picking = { kind: "upgrade"; index: number; name: string } | { kind: "remove" } | null;
+/** "Gold: Its chips count double." for upgraded tiles, nothing for plain ones. */
+function modLine(spec: TileSpec) {
+  if (!spec.mod || spec.mod === "cursed") return null;
+  const info = TILE_MOD_INFO[spec.mod];
+  return `${info.name}: ${info.description}`;
+}
 
-function describe(offer: DeckShopOffer) {
+/** A tile drawn as it would appear in a hand. */
+function TileFace({ spec, size = "md" }: { spec: TileSpec; size?: "sm" | "md" }) {
+  const tile = { id: -1, ...spec };
+  return (
+    <span
+      className={`relative inline-grid place-items-center rounded-lg border-2 font-semibold ${
+        size === "md" ? "h-14 min-w-16 px-3 text-lg" : "h-10 min-w-12 px-2 text-sm"
+      } ${spec.mod ? MOD_STYLE[spec.mod] : "border-tile-border bg-tile"}`}
+    >
+      <TileText tile={tile} />
+      <span className="absolute bottom-0 right-1 text-[10px] font-medium text-muted">{tileSpecChips(spec)}</span>
+    </span>
+  );
+}
+
+function OfferBody({ offer }: { offer: DeckShopOffer }) {
   switch (offer.kind) {
     case "relic": {
       const r = getRelic(offer.id);
-      return { title: r.name, body: r.description, tag: r.rarity, style: RARITY_STYLE[r.rarity] };
+      return <Body title={r.name} tag={r.rarity} text={r.description} />;
     }
     case "tile":
-      return {
-        title: offer.text,
-        body: `Add "${offer.text}" (${tileChips({ id: 0, text: offer.text })} chips) to your deck.`,
-        tag: "new tile",
-        style: "border-tile-border",
-      };
-    case "upgrade": {
-      const u = DECK_UPGRADES.find((x) => x.id === offer.id)!;
-      return { title: u.name, body: u.description, tag: "upgrade", style: "border-amber-500/60" };
-    }
+      return (
+        <div className="flex items-center gap-3">
+          <TileFace spec={offer} />
+          <div className="text-sm text-muted">
+            <div className="text-[10px] uppercase tracking-wide">tile · {tileSpecChips(offer)} chips</div>
+            {modLine(offer) ?? "Add it to your deck."}
+          </div>
+        </div>
+      );
+    case "pack":
+      return <Body title="Tile pack" tag="pack" text={`Open to see ${offer.size} tiles, often upgraded. Keep one of them.`} />;
     case "consumable": {
       const c = DECK_CONSUMABLES.find((x) => x.id === offer.id)!;
-      return { title: c.name, body: c.description, tag: "consumable", style: "border-accent/50" };
+      return <Body title={c.name} tag="consumable" text={c.description} />;
     }
   }
 }
 
+function Body({ title, tag, text }: { title: string; tag: string; text: string }) {
+  return (
+    <>
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="font-semibold">{title}</span>
+        <span className="text-[10px] uppercase tracking-wide text-muted">{tag}</span>
+      </div>
+      <p className="text-sm text-muted">{text}</p>
+    </>
+  );
+}
+
+function offerStyle(offer: DeckShopOffer) {
+  if (offer.kind === "relic") return RARITY_STYLE[getRelic(offer.id).rarity];
+  if (offer.kind === "pack") return "border-violet-500/60";
+  if (offer.kind === "consumable") return "border-accent/50";
+  return "border-tile-border";
+}
+
 export function DeckShopView({ run, act }: { run: DeckRunState; act(action: DeckRunAction): void }) {
   const shop = run.shop!;
-  const { relicSlots, consumableSlots, minDeckSize } = run.config.shop;
-  const [picking, setPicking] = useState<Picking>(null);
+  const { relicSlots, consumableSlots } = run.config.shop;
+  const pack = shop.openPack;
 
   const blocked = (offer: DeckShopOffer): string | null => {
     if (offer.price > run.currency) return "Not enough coins";
@@ -60,80 +101,61 @@ export function DeckShopView({ run, act }: { run: DeckRunState; act(action: Deck
     return null;
   };
 
-  const buy = (offer: DeckShopOffer, index: number) => {
-    if (offer.kind === "upgrade") {
-      setPicking({ kind: "upgrade", index, name: DECK_UPGRADES.find((u) => u.id === offer.id)!.name });
-    } else act({ type: "buy", index });
-  };
-
-  const onPickTile = (tile: Tile) => {
-    if (!picking) return;
-    if (picking.kind === "upgrade") act({ type: "buy", index: picking.index, tileId: tile.id });
-    else act({ type: "remove-tile", tileId: tile.id });
-    setPicking(null);
-  };
-
-  const canRemove = run.deck.length > minDeckSize && shop.removeCost <= run.currency;
   const nextIsBoss = run.kindIndex === LEVEL_KINDS.length - 2;
+  const nextBoss = nextIsBoss ? bossForRound(run.seed, run.round) : null;
 
   return (
     <section className="flex flex-col gap-4" aria-label="Shop">
       <div className="flex items-baseline justify-between">
         <h2 className="text-2xl font-bold">Shop</h2>
-        <span className="text-sm text-muted">Coins carry over between levels</span>
+        <span className="text-sm text-muted">Every tile you add makes the rest rarer to draw</span>
       </div>
 
-      <div className="grid gap-2 sm:grid-cols-2">
+      {pack && <PackChoice pack={pack} onPick={(index) => act({ type: "pick-pack-tile", index })} onSkip={() => act({ type: "skip-pack" })} />}
+
+      <div className={`grid gap-2 sm:grid-cols-2 ${pack ? "pointer-events-none opacity-40" : ""}`} aria-hidden={pack ? true : undefined}>
         {shop.offers.map((offer, i) => {
           if (!offer) {
             return (
-              <div key={i} className="grid min-h-28 place-items-center rounded-xl border border-dashed border-tile-border text-sm text-muted">
+              <div key={i} className="grid min-h-24 place-items-center rounded-xl border border-dashed border-tile-border text-sm text-muted">
                 Sold
               </div>
             );
           }
-          const info = describe(offer);
           const reason = blocked(offer);
           return (
-            <div key={i} className={`flex flex-col gap-1 rounded-xl border-2 bg-surface p-3 ${info.style}`}>
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="font-semibold">{info.title}</span>
-                <span className="text-[10px] uppercase tracking-wide text-muted">{info.tag}</span>
-              </div>
-              <p className="flex-1 text-sm text-muted">{info.body}</p>
+            <div key={i} className={`flex flex-col justify-between gap-2 rounded-xl border-2 bg-surface p-3 ${offerStyle(offer)}`}>
+              <OfferBody offer={offer} />
               <button
-                onClick={() => buy(offer, i)}
-                disabled={reason !== null || picking !== null}
-                className="mt-1 h-9 rounded-lg bg-accent font-semibold text-white disabled:bg-surface-2 disabled:text-muted"
+                onClick={() => act({ type: "buy", index: i })}
+                disabled={reason !== null || pack !== null}
+                className="h-9 rounded-lg bg-accent font-semibold text-white disabled:bg-surface-2 disabled:text-muted"
               >
-                {reason ?? `${offer.kind === "upgrade" ? "Choose a tile" : "Buy"} ◎${offer.price}`}
+                {reason ?? `${offer.kind === "pack" ? "Open" : "Buy"} ◎${offer.price}`}
               </button>
             </div>
           );
         })}
       </div>
 
-      {nextIsBoss && (
+      {nextBoss && (
         <div className="rounded-xl border-2 border-bad/50 bg-bad/10 px-4 py-3 text-sm">
-          <span className="font-bold text-bad">Up next — Boss: {getBoss(bossForRound(run.seed, run.round)).name}.</span>{" "}
-          {bossRule(bossForRound(run.seed, run.round), "deck").description}
+          <span className="font-bold text-bad">Up next — Boss: {getBoss(nextBoss).name}.</span> {bossRule(nextBoss, "deck").description}
         </div>
       )}
 
-      <div className="flex flex-wrap gap-2">
-        <ActionButton onClick={() => act({ type: "reroll-shop" })} disabled={shop.rerollCost > run.currency || picking !== null}>
-          Reroll ◎{shop.rerollCost}
+      <div className="flex flex-wrap items-center gap-2">
+        <ActionButton onClick={() => act({ type: "reroll-shop" })} disabled={shop.rerollCost > run.currency || pack !== null}>
+          Reroll shop ◎{shop.rerollCost}
         </ActionButton>
-        <ActionButton onClick={() => setPicking({ kind: "remove" })} disabled={!canRemove || picking !== null}>
-          Remove a tile ◎{shop.removeCost}
-        </ActionButton>
+        <span className="text-xs text-muted">+1 coin each reroll</span>
         <div className="flex-1" />
-        <ActionButton onClick={() => act({ type: "leave-shop" })} disabled={picking !== null} primary>
+        <ActionButton onClick={() => act({ type: "leave-shop" })} disabled={pack !== null} primary>
           Next level →
         </ActionButton>
       </div>
 
-      <DeckGrid deck={run.deck} picking={picking} onPick={onPickTile} onCancel={() => setPicking(null)} />
+      <DeckList deck={run.deck} />
 
       <div className="flex flex-col gap-2 rounded-xl bg-surface p-3">
         <h3 className="text-xs uppercase tracking-wide text-muted">
@@ -154,49 +176,60 @@ export function DeckShopView({ run, act }: { run: DeckRunState; act(action: Deck
   );
 }
 
-interface DeckGridProps {
-  deck: Tile[];
-  picking: Picking;
-  onPick(tile: Tile): void;
-  onCancel(): void;
+function PackChoice({ pack, onPick, onSkip }: { pack: TileSpec[]; onPick(index: number): void; onSkip(): void }) {
+  return (
+    <motion.section
+      initial={{ opacity: 0, scale: 0.94 }}
+      animate={{ opacity: 1, scale: 1 }}
+      className="flex flex-col gap-3 rounded-xl border-2 border-violet-500/60 bg-violet-500/10 p-4"
+      aria-label="Tile pack"
+    >
+      <div className="flex items-baseline justify-between">
+        <h3 className="font-bold">Tile pack: keep one</h3>
+        <button onClick={onSkip} className="text-sm text-muted underline-offset-2 hover:underline">
+          Skip
+        </button>
+      </div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {pack.map((spec, i) => (
+          <motion.button
+            key={`${spec.text}-${i}`}
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0, transition: { delay: i * 0.06 } }}
+            whileTap={{ scale: 0.95 }}
+            onClick={() => onPick(i)}
+            aria-label={`Keep ${spec.text}, ${tileSpecChips(spec)} chips${spec.mod ? `, ${spec.mod}` : ""}`}
+            className="flex flex-col items-center gap-1 rounded-lg bg-surface p-2 hover:ring-2 hover:ring-accent focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            <TileFace spec={spec} />
+            <span className="min-h-8 text-center text-[11px] text-muted">{modLine(spec) ?? "Plain tile"}</span>
+          </motion.button>
+        ))}
+      </div>
+    </motion.section>
+  );
 }
 
-/** The whole deck, sorted; clickable while an upgrade or removal is waiting for a tile. */
-function DeckGrid({ deck, picking, onPick, onCancel }: DeckGridProps) {
+/** The whole deck, sorted, so players can see what an addition would dilute. */
+function DeckList({ deck }: { deck: Tile[] }) {
   const sorted = deck.slice().sort((a, b) => a.text.localeCompare(b.text) || a.id - b.id);
-  const prompt =
-    picking?.kind === "upgrade" ? `Choose a tile for ${picking.name}` : picking?.kind === "remove" ? "Choose a tile to remove" : null;
   return (
-    <section
-      aria-label="Your deck"
-      className={`flex flex-col gap-2 rounded-xl p-3 ${prompt ? "bg-accent-soft ring-2 ring-accent" : "bg-surface"}`}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-xs uppercase tracking-wide text-muted">
-          {prompt ?? `Your deck (${deck.length} tiles)`}
-        </h3>
-        {prompt && (
-          <button onClick={onCancel} className="text-sm text-muted underline-offset-2 hover:underline">
-            Cancel
-          </button>
-        )}
-      </div>
-      <div className="grid grid-cols-6 gap-1.5 sm:grid-cols-8">
+    <details className="rounded-xl bg-surface p-3">
+      <summary className="cursor-pointer text-xs uppercase tracking-wide text-muted">Your deck ({deck.length} tiles)</summary>
+      <div className="mt-2 grid grid-cols-6 gap-1.5 sm:grid-cols-8">
         {sorted.map((tile) => (
-          <button
+          <span
             key={tile.id}
-            onClick={() => onPick(tile)}
-            disabled={!prompt}
             aria-label={`${tile.text}, ${tileChips(tile)} chips${tile.mod ? `, ${tile.mod}` : ""}`}
-            className={`relative h-10 rounded-md border-2 text-sm font-semibold disabled:cursor-default ${
+            className={`relative grid h-10 place-items-center rounded-md border-2 text-sm font-semibold ${
               tile.mod ? MOD_STYLE[tile.mod] : "border-tile-border bg-tile"
-            } ${prompt ? "hover:border-accent" : ""}`}
+            }`}
           >
             <TileText tile={tile} />
             <span className="absolute bottom-0 right-0.5 text-[9px] font-medium text-muted">{tileChips(tile)}</span>
-          </button>
+          </span>
         ))}
       </div>
-    </section>
+    </details>
   );
 }

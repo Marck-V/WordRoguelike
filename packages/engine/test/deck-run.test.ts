@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   bossForRound,
+  computeDeckReward,
   createDeckRun,
   DEFAULT_DECK_RUN,
   deckLevelKind,
@@ -120,57 +121,99 @@ describe("deck run", () => {
 });
 
 describe("deck shop", () => {
-  it("offers deck-mode relics, tiles, an upgrade and a consumable", () => {
+  it("offers 2 deck-mode relics, 3 tiles, a pack and a consumable", () => {
     const offers = inShop("shop").shop!.offers;
-    expect(offers.map((o) => o!.kind).sort()).toEqual(["consumable", "relic", "relic", "tile", "tile", "upgrade"]);
+    expect(offers.map((o) => o!.kind).sort()).toEqual(["consumable", "pack", "relic", "relic", "tile", "tile", "tile"]);
     for (const o of offers) if (o!.kind === "relic") expect(getRelic(o!.id).modes ?? ["deck"]).toContain("deck");
+    const texts = offers.filter((o) => o!.kind === "tile").map((o) => o!.kind === "tile" && o!.text);
+    expect(new Set(texts).size).toBe(3);
   });
 
-  it("buying a tile adds it to the deck with a new id", () => {
+  it("buying a tile adds it, upgrade and all, with a new id", () => {
     let run = inShop("buy-tile");
     const index = run.shop!.offers.findIndex((o) => o?.kind === "tile");
     const offer = run.shop!.offers[index]!;
+    if (offer.kind !== "tile") throw new Error("expected a tile offer");
     run = act(run, { type: "buy", index });
     expect(run.deck).toHaveLength(41);
-    expect(run.deck.at(-1)).toEqual({ id: 40, text: offer.kind === "tile" && offer.text });
+    const { kind: _k, price: _p, ...spec } = offer;
+    expect(run.deck.at(-1)).toEqual({ id: 40, ...spec });
     expect(run.currency).toBe(100 - offer.price);
   });
 
-  it("upgrades need a chosen tile and change only that tile", () => {
-    let run = inShop("upgrade");
-    const index = run.shop!.offers.findIndex((o) => o?.kind === "upgrade");
-    expect(act(run, { type: "buy", index })).toBe(run);
-    const target = run.deck[5]!;
-    run = act(run, { type: "buy", index, tileId: target.id });
-    const mod = run.deck.find((t) => t.id === target.id)!.mod;
-    expect(mod).toBeDefined();
-    expect(run.deck.filter((t) => t.mod)).toHaveLength(1);
+  it("upgraded tiles cost more than plain ones", () => {
+    const priced = Array.from({ length: 30 }, (_, i) => inShop(`price-${i}`).shop!.offers).flat();
+    const tiles = priced.filter((o) => o?.kind === "tile");
+    const plain = tiles.filter((o) => o?.kind === "tile" && !o.mod);
+    const upgraded = tiles.filter((o) => o?.kind === "tile" && o.mod);
+    expect(upgraded.length).toBeGreaterThan(0);
+    for (const o of plain) expect(o!.price).toBe(DEFAULT_DECK_RUN.shop.tilePrice);
+    for (const o of upgraded) expect(o!.price).toBeGreaterThan(DEFAULT_DECK_RUN.shop.tilePrice);
   });
 
-  it("removes tiles at a rising cost, down to the minimum deck size", () => {
-    let run = inShop("remove");
-    run = act(run, { type: "remove-tile", tileId: run.deck[0]!.id });
-    expect(run.deck).toHaveLength(39);
-    expect(run.currency).toBe(98);
-    expect(run.shop!.removeCost).toBe(3);
-    const small = { ...run, deck: run.deck.slice(0, DEFAULT_DECK_RUN.shop.minDeckSize) };
-    expect(act(small, { type: "remove-tile", tileId: small.deck[0]!.id })).toBe(small);
+  it("a pack opens to a choice of tiles; you keep one", () => {
+    let run = inShop("pack");
+    const index = run.shop!.offers.findIndex((o) => o?.kind === "pack");
+    run = act(run, { type: "buy", index });
+    const pack = run.shop!.openPack!;
+    expect(pack).toHaveLength(DEFAULT_DECK_RUN.shop.packSize);
+    expect(new Set(pack.map((t) => t.text)).size).toBe(pack.length);
+    expect(run.currency).toBe(100 - DEFAULT_DECK_RUN.shop.packPrice);
+
+    // Nothing else can happen until the pack is resolved.
+    expect(act(run, { type: "reroll-shop" })).toBe(run);
+    expect(act(run, { type: "buy", index: 0 })).toBe(run);
+
+    const picked = act(run, { type: "pick-pack-tile", index: 2 });
+    expect(picked.deck.at(-1)).toEqual({ id: 40, ...pack[2] });
+    expect(picked.shop!.openPack).toBeNull();
   });
 
-  it("rerolls cost more each time and keep the removal count", () => {
+  it("a pack can be skipped, and the same save opens the same pack", () => {
+    const run = inShop("pack-skip");
+    const index = run.shop!.offers.findIndex((o) => o?.kind === "pack");
+    const opened = act(run, { type: "buy", index });
+    expect(act(inShop("pack-skip"), { type: "buy", index }).shop!.openPack).toEqual(opened.shop!.openPack);
+    const skipped = act(opened, { type: "skip-pack" });
+    expect(skipped.deck).toHaveLength(40);
+    expect(skipped.shop!.openPack).toBeNull();
+  });
+
+  it("rerolls cost more each time and change the offers", () => {
     let run = inShop("reroll");
-    run = act(run, { type: "remove-tile", tileId: run.deck[0]!.id });
     const before = run.shop!.offers;
     run = act(run, { type: "reroll-shop" });
+    expect(run.currency).toBe(98);
     expect(run.shop!.offers).not.toEqual(before);
     expect(run.shop!.rerollCost).toBe(3);
-    expect(run.shop!.removeCost).toBe(3);
+    run = act(run, { type: "reroll-shop" });
+    expect(run.currency).toBe(95);
+    expect(run.shop!.rerollCost).toBe(4);
   });
 
   it("sells relics for half price", () => {
     let run = { ...inShop("sell"), relics: ["hoarder"] };
     run = act(run, { type: "sell-relic", index: 0 });
     expect(run.currency).toBe(100 + deckSellPrice("hoarder"));
+  });
+});
+
+describe("overkill", () => {
+  const level = createDeckRun(ctx, "overkill", "classic").level;
+  const reward = (score: number) =>
+    computeDeckReward(DEFAULT_DECK_RUN, "small", { ...level, score, targetScore: 60, playsLeft: 0 });
+
+  it("pays 1 coin per full 10 points over the target, with no cap", () => {
+    expect(reward(60).overkill).toBe(0);
+    expect(reward(69).overkill).toBe(0);
+    expect(reward(70).overkill).toBe(1);
+    expect(reward(195).overkill).toBe(13);
+  });
+
+  it("falls back to the default for runs saved before the setting existed", () => {
+    const { overkillPointsPerCoin: _, ...old } = DEFAULT_DECK_RUN;
+    const r = computeDeckReward(old as typeof DEFAULT_DECK_RUN, "small", { ...level, score: 90, targetScore: 60, playsLeft: 0 });
+    expect(r.overkill).toBe(3);
   });
 });
 
@@ -189,5 +232,16 @@ describe("deck consumables", () => {
     for (const id of after.level.hand) expect(run.level.hand).not.toContain(id);
     expect(after.level.discardsLeft).toBe(run.level.discardsLeft);
     expect(after.consumables).toEqual([]);
+  });
+});
+
+describe("older saves", () => {
+  it("runs saved with the pre-pack shop config get the current shop layout", () => {
+    const old = { ...DEFAULT_DECK_RUN.shop, tileOffers: 2, upgradeOffers: 1 };
+    let run = createDeckRun(ctx, "old-shop", "classic");
+    run = { ...run, config: { ...run.config, shop: old } };
+    run = act(clearLevel(run), { type: "continue" });
+    expect(run.shop!.offers.filter((o) => o?.kind === "tile")).toHaveLength(3);
+    expect(run.shop!.offers.some((o) => o?.kind === "pack")).toBe(true);
   });
 });
