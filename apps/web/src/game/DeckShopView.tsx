@@ -12,6 +12,7 @@ import {
   TILE_MOD_INFO,
   tileChips,
   tileSpecChips,
+  withShopDefaults,
   type DeckRunAction,
   type DeckRunState,
   type DeckShopOffer,
@@ -52,13 +53,12 @@ function OfferBody({ offer }: { offer: DeckShopOffer }) {
       return <Body title={r.name} tag={r.rarity} text={r.description} />;
     }
     case "tile":
+      // Stacked so three fit across a phone.
       return (
-        <div className="flex items-center gap-3">
+        <div className="flex flex-col items-center gap-1.5 text-center">
           <TileFace spec={offer} />
-          <div className="text-sm text-muted">
-            <div className="text-[10px] uppercase tracking-wide">tile · {tileSpecChips(offer)} chips</div>
-            {modLine(offer) ?? "Add it to your deck."}
-          </div>
+          <div className="text-[10px] uppercase tracking-wide text-muted">{tileSpecChips(offer)} chips</div>
+          <p className="min-h-8 text-[11px] leading-tight text-muted">{modLine(offer) ?? "Plain tile"}</p>
         </div>
       );
     case "pack":
@@ -89,16 +89,64 @@ function offerStyle(offer: DeckShopOffer) {
   return "border-tile-border";
 }
 
+/** A labelled divider that starts a section of the shop. */
+function SectionLabel({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex items-center gap-3">
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">{children}</h3>
+      <div className="h-px flex-1 bg-tile-border" />
+    </div>
+  );
+}
+
+type Slot = { offer: DeckShopOffer | null; index: number };
+
 export function DeckShopView({ run, act }: { run: DeckRunState; act(action: DeckRunAction): void }) {
   const shop = run.shop!;
   const { relicSlots, consumableSlots } = run.config.shop;
+  const layout = withShopDefaults(run.config.shop);
   const pack = shop.openPack;
 
   const blocked = (offer: DeckShopOffer): string | null => {
-    if (offer.price > run.currency) return "Not enough coins";
-    if (offer.kind === "relic" && run.relics.length >= relicSlots) return "Relic slots full";
+    if (offer.price > run.currency) return `Need ◎${offer.price}`;
+    if (offer.kind === "relic" && run.relics.length >= relicSlots) return "Slots full";
     if (offer.kind === "consumable" && run.consumables.length >= consumableSlots) return "Hands full";
     return null;
+  };
+
+  // Offers are generated in order: relics, then tiles, then the pack and consumable.
+  // Slots keep their position once sold, so each section is a fixed range.
+  const slots: Slot[] = shop.offers.map((offer, index) => ({ offer, index }));
+  const tilesFrom = layout.relicOffers;
+  const extrasFrom = tilesFrom + layout.tileOffers;
+  const relicSlotsRow = slots.slice(0, tilesFrom);
+  const tileSlotsRow = slots.slice(tilesFrom, extrasFrom);
+  const extraSlotsRow = slots.slice(extrasFrom);
+
+  const renderSlot = ({ offer, index }: Slot) => {
+    if (!offer) {
+      return (
+        <div key={index} className="grid min-h-24 place-items-center rounded-xl border border-dashed border-tile-border text-sm text-muted">
+          Sold
+        </div>
+      );
+    }
+    const reason = blocked(offer);
+    return (
+      <div
+        key={index}
+        className={`flex flex-col justify-between gap-2 rounded-xl border-2 bg-surface ${offer.kind === "tile" ? "p-2" : "p-3"} ${offerStyle(offer)}`}
+      >
+        <OfferBody offer={offer} />
+        <button
+          onClick={() => act({ type: "buy", index })}
+          disabled={reason !== null || pack !== null}
+          className="h-9 rounded-lg bg-accent px-1 text-sm font-semibold text-white disabled:bg-surface-2 disabled:text-muted"
+        >
+          {reason ?? `${offer.kind === "pack" ? "Open" : "Buy"} ◎${offer.price}`}
+        </button>
+      </div>
+    );
   };
 
   const nextIsBoss = run.kindIndex === LEVEL_KINDS.length - 2;
@@ -113,29 +161,15 @@ export function DeckShopView({ run, act }: { run: DeckRunState; act(action: Deck
 
       {pack && <PackChoice pack={pack} onPick={(index) => act({ type: "pick-pack-tile", index })} onSkip={() => act({ type: "skip-pack" })} />}
 
-      <div className={`grid gap-2 sm:grid-cols-2 ${pack ? "pointer-events-none opacity-40" : ""}`} aria-hidden={pack ? true : undefined}>
-        {shop.offers.map((offer, i) => {
-          if (!offer) {
-            return (
-              <div key={i} className="grid min-h-24 place-items-center rounded-xl border border-dashed border-tile-border text-sm text-muted">
-                Sold
-              </div>
-            );
-          }
-          const reason = blocked(offer);
-          return (
-            <div key={i} className={`flex flex-col justify-between gap-2 rounded-xl border-2 bg-surface p-3 ${offerStyle(offer)}`}>
-              <OfferBody offer={offer} />
-              <button
-                onClick={() => act({ type: "buy", index: i })}
-                disabled={reason !== null || pack !== null}
-                className="h-9 rounded-lg bg-accent font-semibold text-white disabled:bg-surface-2 disabled:text-muted"
-              >
-                {reason ?? `${offer.kind === "pack" ? "Open" : "Buy"} ◎${offer.price}`}
-              </button>
-            </div>
-          );
-        })}
+      <div className={`flex flex-col gap-3 ${pack ? "pointer-events-none opacity-40" : ""}`} aria-hidden={pack ? true : undefined}>
+        <SectionLabel>Relics</SectionLabel>
+        <div className="grid grid-cols-2 gap-2">{relicSlotsRow.map(renderSlot)}</div>
+
+        <SectionLabel>Tiles</SectionLabel>
+        <div className="grid grid-cols-3 gap-2">{tileSlotsRow.map(renderSlot)}</div>
+
+        <SectionLabel>Packs &amp; consumables</SectionLabel>
+        <div className="grid grid-cols-2 gap-2">{extraSlotsRow.map(renderSlot)}</div>
       </div>
 
       {nextBoss && (
