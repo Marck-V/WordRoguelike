@@ -62,6 +62,8 @@ export interface HandLevelState {
   played: PlayedWord[];
   timeLimitSeconds: number | null;
   status: "playing" | "won" | "lost";
+  /** Set when the level was lost because no word could be played and no discards were left. */
+  stuck?: boolean;
   lastRejection: HandRejectReason | null;
 }
 
@@ -202,6 +204,41 @@ function spend(state: HandLevelState, ids: readonly number[]) {
 }
 
 const maxSelect = (config: HandLevelConfig) => Math.max(config.tileMult.length - 1, config.discardSize);
+
+/**
+ * True when some ordered selection of tiles from the hand spells an accepted
+ * word the boss rules allow. Face-down tiles count (a player can play them
+ * blind), and wildcard tiles are tried as every letter.
+ */
+export function hasPlayableWord(state: HandLevelState, dict: Dictionary): boolean {
+  const maxTiles = state.config.tileMult.length - 1;
+  const minTiles = state.boss === "no-singles" ? 2 : 1;
+  const picked: number[] = [];
+
+  const walk = (): boolean => {
+    if (picked.length >= minTiles && resolveWord(spellTiles(state.tiles, picked), dict)) return true;
+    if (picked.length === maxTiles) return false;
+    for (const id of state.hand) {
+      if (picked.includes(id)) continue;
+      picked.push(id);
+      const found = walk();
+      picked.pop();
+      if (found) return true;
+    }
+    return false;
+  };
+  return walk();
+}
+
+/**
+ * A level with no discards left and no word in hand can never progress, and
+ * the player has no way to lose it, so it ends as lost. `canRescue` is true
+ * while the player holds a consumable that could still change the hand.
+ */
+export function settleHandLevel(state: HandLevelState, dict: Dictionary, canRescue = false): HandLevelState {
+  if (state.status !== "playing" || canRescue || state.discardsLeft > 0 || hasPlayableWord(state, dict)) return state;
+  return { ...state, selected: [], status: "lost", stuck: true };
+}
 
 export function handLevelReducer(state: HandLevelState, action: HandLevelAction, dict: Dictionary): HandLevelState {
   if (state.status !== "playing") {

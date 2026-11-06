@@ -8,7 +8,15 @@ import { getRelic } from "../relics";
 import { createRng } from "../rng";
 import { LEVEL_KINDS, type LevelKind, type LevelResult, type Reward, type RunSummary } from "../run";
 import { buildStarterDeck, getStarterDeck, type StarterDeckId } from "./deck";
-import { createHandLevel, DEFAULT_HAND_LEVEL, handLevelReducer, type HandLevelAction, type HandLevelConfig, type HandLevelState } from "./level";
+import {
+  createHandLevel,
+  DEFAULT_HAND_LEVEL,
+  handLevelReducer,
+  settleHandLevel,
+  type HandLevelAction,
+  type HandLevelConfig,
+  type HandLevelState,
+} from "./level";
 import {
   createDeckShop,
   DEFAULT_DECK_SHOP,
@@ -129,18 +137,33 @@ export function createDeckRun(
   const deck = buildStarterDeck(starterDeck, ctx.targets, createRng(seed, "starter", starterDeck));
   const relics = perk.relics?.slice() ?? [];
   const base = { seed, config, round: 0, kindIndex: 0, deck, relics };
-  return {
-    mode: "deck",
-    ...base,
-    starterDeck,
-    nextTileId: deck.length,
-    currency: perk.coins ?? 0,
-    phase: "level",
-    level: startLevel(base),
-    consumables: [],
-    shop: null,
-    history: [],
-  };
+  return settleRun(
+    {
+      mode: "deck",
+      ...base,
+      starterDeck,
+      nextTileId: deck.length,
+      currency: perk.coins ?? 0,
+      phase: "level",
+      level: startLevel(base),
+      consumables: [],
+      shop: null,
+      history: [],
+    },
+    ctx.dict,
+  );
+}
+
+/** Consumables that can still get a player out of a hand with no word and no discards. */
+const RESCUES: readonly DeckConsumableId[] = ["extra-discard", "mulligan"];
+
+/**
+ * Ends the level at once if it starts or changes into a position with no way
+ * forward, unless a held consumable could still help.
+ */
+function settleRun(run: DeckRunState, dict: Dictionary): DeckRunState {
+  const canRescue = run.consumables.some((c) => RESCUES.includes(c));
+  return finishLevelIfOver(run, settleHandLevel(run.level, dict, canRescue));
 }
 
 export function computeDeckReward(config: DeckRunConfig, kind: LevelKind, level: HandLevelState): Reward {
@@ -235,16 +258,19 @@ export function deckRunReducer(run: DeckRunState, action: DeckRunAction, ctx: De
   switch (action.type) {
     case "level":
       if (run.phase !== "level") return run;
-      return finishLevelIfOver(run, handLevelReducer(run.level, action.action, ctx.dict));
+      return settleRun({ ...run, level: handLevelReducer(run.level, action.action, ctx.dict) }, ctx.dict);
 
     case "use-consumable": {
       const id = run.consumables[action.index];
       if (run.phase !== "level" || !id) return run;
-      return {
-        ...run,
-        consumables: run.consumables.filter((_, i) => i !== action.index),
-        level: useConsumable(run.level, id),
-      };
+      return settleRun(
+        {
+          ...run,
+          consumables: run.consumables.filter((_, i) => i !== action.index),
+          level: useConsumable(run.level, id),
+        },
+        ctx.dict,
+      );
     }
 
     case "continue": {
@@ -334,7 +360,7 @@ export function deckRunReducer(run: DeckRunState, action: DeckRunAction, ctx: De
         phase: "level" as const,
         shop: null,
       };
-      return { ...next, level: startLevel(next) };
+      return settleRun({ ...next, level: startLevel(next) }, ctx.dict);
     }
   }
 }

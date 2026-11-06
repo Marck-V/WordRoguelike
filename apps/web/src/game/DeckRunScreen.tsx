@@ -103,6 +103,7 @@ export function DeckRunScreen({ run }: { run: DeckRunState }) {
 }
 
 function lostReason(level: HandLevelState) {
+  if (level.stuck) return "No word left to play, and no discards";
   if (level.timeLimitSeconds !== null && level.playsLeft > 0 && level.hand.length > 0) return "Time ran out";
   if (level.hand.length === 0) return "Ran out of tiles";
   return "Out of plays";

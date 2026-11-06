@@ -245,3 +245,51 @@ describe("older saves", () => {
     expect(run.shop!.offers.some((o) => o?.kind === "pack")).toBe(true);
   });
 });
+
+describe("no word left to play, in a run", () => {
+  const junk = ["zzq", "xqj", "vkz", "jjw", "qxz", "wzv", "kqj", "zxq"].map((text, i) => ({ id: 100 + i, text }));
+  const tiles = (level: DeckRunState["level"]) => ({ ...level.tiles, ...Object.fromEntries(junk.map((t) => [t.id, t])) });
+
+  it("a dead hand with no discards ends the run as a loss", () => {
+    const run0 = createDeckRun(ctx, "stuck-run", "classic");
+    const run = { ...run0, level: { ...run0.level, discardsLeft: 0, hand: junk.map((t) => t.id), tiles: tiles(run0.level) } };
+    const after = act(run, { type: "level", action: { type: "clear" } });
+    expect(after.phase).toBe("lost");
+    expect(after.level.stuck).toBe(true);
+    expect(after.history.at(-1)!.reward).toBeNull();
+  });
+
+  it("a mulligan into a dead hand with no discards ends the level", () => {
+    const run0 = createDeckRun(ctx, "stuck-mulligan", "classic");
+    const run: DeckRunState = {
+      ...run0,
+      consumables: ["mulligan"],
+      level: { ...run0.level, discardsLeft: 0, drawPile: junk.map((t) => t.id), tiles: tiles(run0.level) },
+    };
+    const after = act(run, { type: "use-consumable", index: 0 });
+    expect(after.phase).toBe("lost");
+    expect(after.level.stuck).toBe(true);
+  });
+
+  it("a held extra discard or mulligan keeps a dead hand alive until used", () => {
+    const run0 = createDeckRun(ctx, "stuck-rescue", "classic");
+    const dead: DeckRunState = {
+      ...run0,
+      level: { ...run0.level, discardsLeft: 0, hand: junk.map((t) => t.id), tiles: tiles(run0.level) },
+    };
+    for (const item of ["extra-discard", "mulligan"] as const) {
+      const held = act({ ...dead, consumables: [item] }, { type: "level", action: { type: "clear" } });
+      expect(held.phase).toBe("level");
+    }
+    // Spending the only rescue on a hand it can't fix ends the level.
+    const spent = act(
+      { ...dead, consumables: ["mulligan"], level: { ...dead.level, drawPile: [] } },
+      { type: "use-consumable", index: 0 },
+    );
+    expect(spent.phase).toBe("lost");
+    // An extra discard does fix it.
+    const saved = act({ ...dead, consumables: ["extra-discard"] }, { type: "use-consumable", index: 0 });
+    expect(saved.phase).toBe("level");
+    expect(saved.level.discardsLeft).toBe(1);
+  });
+});

@@ -6,6 +6,8 @@ import {
   createRng,
   DEFAULT_HAND_LEVEL,
   handLevelReducer,
+  hasPlayableWord,
+  settleHandLevel,
   relicsFor,
   tileChips,
   type BossId,
@@ -218,5 +220,76 @@ describe("selection", () => {
   it("deselect removes one tile and keeps the order of the rest", () => {
     const s = act(level(), ...select(2, 4, 5), { type: "deselect", tileId: 4 });
     expect(s.selected).toEqual([2, 5]);
+  });
+});
+
+describe("no word left to play", () => {
+  const settle = (s: HandLevelState, canRescue = false) => settleHandLevel(s, dict, canRescue);
+  const junk = (texts: string[]): Tile[] => texts.map((text, id) => ({ id, text }));
+  const JUNK = ["zz", "xx", "qq", "kk", "jj", "vv", "ww", "hh"];
+  const make = (tiles: Tile[], opts: { boss?: BossId; discards?: number } = {}) =>
+    createHandLevel({
+      deck: tiles,
+      targetScore: 1_000_000,
+      relics: [],
+      boss: opts.boss ?? null,
+      rng: createRng("stuck-test"),
+      config: { ...DEFAULT_HAND_LEVEL, discards: opts.discards ?? 0 },
+    });
+
+  it("ends the level as lost when no word can be formed and no discards remain", () => {
+    expect(hasPlayableWord(make(junk(JUNK)), dict)).toBe(false);
+    const s = settle(act(make(junk(JUNK)), { type: "clear" }));
+    expect(s.status).toBe("lost");
+    expect(s.stuck).toBe(true);
+  });
+
+  it("waits while a held consumable could still change the hand", () => {
+    expect(settle(make(junk(JUNK)), true).status).toBe("playing");
+  });
+
+  it("does not end the level while discards remain", () => {
+    const s = settle(act(make(junk(JUNK), { discards: 1 }), { type: "clear" }));
+    expect(s.status).toBe("playing");
+    expect(s.stuck).toBeUndefined();
+  });
+
+  it("does not end the level when a word is available", () => {
+    const s = settle(act({ ...level(), discardsLeft: 0 }, { type: "clear" }));
+    expect(s.status).toBe("playing");
+    expect(hasPlayableWord({ ...level(), discardsLeft: 0 }, dict)).toBe(true);
+  });
+
+  it("ends the level when the last discard leaves a dead hand", () => {
+    // Tiles 0-7 are a dead hand; 8-15 wait in the draw pile, also dead.
+    const tiles = junk([...JUNK, "zzq", "xqj", "vkz", "jjw", "qxz", "wzv", "kqj", "zxq"]);
+    const s = settle(act(make(tiles, { discards: 1 }), ...select(0, 1), { type: "discard" }));
+    expect(s.discardsLeft).toBe(0);
+    expect(s.status).toBe("lost");
+    expect(s.stuck).toBe(true);
+  });
+
+  it("counts a wildcard as any letter", () => {
+    // "cd" wild at index 1 reads "c?", which with "ab" spells "cdab".
+    const rescued = junk(JUNK).map((t, i) => (i === 0 ? { ...t, text: "cd", mod: "wildcard" as const, wildIndex: 1 } : t));
+    rescued[1] = { id: 1, text: "ab" };
+    expect(hasPlayableWord(make(rescued), dict)).toBe(true);
+
+    // "zz" wild at index 0 reads "?z", which still spells nothing here.
+    const hopeless = junk(JUNK).map((t, i) => (i === 0 ? { ...t, mod: "wildcard" as const, wildIndex: 0 } : t));
+    expect(hasPlayableWord(make(hopeless), dict)).toBe(false);
+  });
+
+  it("face-down tiles still count as playable", () => {
+    const tiles = junk(JUNK).map((t, i) => (i === 0 ? { ...t, text: "ab" } : t));
+    const s = { ...make(tiles), hidden: [0] };
+    expect(hasPlayableWord(s, dict)).toBe(true);
+  });
+
+  it("the Gatekeeper's 1-tile ban counts: a lone valid word isn't enough", () => {
+    const tiles = junk(JUNK).map((t, i) => (i === 0 ? { ...t, text: "ab" } : t));
+    expect(hasPlayableWord(make(tiles), dict)).toBe(true);
+    expect(hasPlayableWord(make(tiles, { boss: "no-singles" }), dict)).toBe(false);
+    expect(settle(make(tiles, { boss: "no-singles" })).stuck).toBe(true);
   });
 });

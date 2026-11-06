@@ -1,0 +1,359 @@
+// How strong is deck thinning, and what should it cost?
+//
+//   curve: take each starter deck, cut tiles a few at a time (cutting the least
+//          useful tile first, versus cutting at random), and measure how a
+//          careful player's level score changes with deck size.
+//   runs:  play whole runs (levels, coins, shop) with a bot under different
+//          removal rules, and compare how far each rule lets runs get.
+//
+// Usage: npm run thin:sim -w @wr/engine -- [--mode curve|runs|both]
+//          curve: [--decks 12] [--levels 60] [--min 20] [--step 4]
+//          runs:  [--runs 200] [--floor 24]
+//          both:  [--samples 120]
+import {
+  createDeckRun,
+  createHandLevel,
+  createRng,
+  buildStarterDeck,
+  deckRunReducer,
+  STARTER_DECKS,
+  type DeckRunContext,
+  type DeckRunState,
+  type Tile,
+  type TileSpec,
+} from "../src";
+import { loadData } from "../test/load-data";
+import { mean, median, percentile, playLevel, playRunLevel, tilesToCut, tileUsefulness, type ThinStrategy } from "./sim-bot";
+
+const args = process.argv.slice(2);
+const opt = (name: string, fallback: string) => {
+  const i = args.indexOf(`--${name}`);
+  return i >= 0 ? args[i + 1]! : fallback;
+};
+const MODE = opt("mode", "both");
+const SAMPLES = Number(opt("samples", "120"));
+const HAND_SIZE = 8;
+
+const ctx: DeckRunContext = loadData();
+const { dict } = ctx;
+
+const pad = (s: string | number, n: number) => String(s).padEnd(n);
+const fmt = (n: number, d = 0) => n.toFixed(d);
+const pct = (n: number) => `${(n * 100).toFixed(0)}%`;
+const table = (rows: (string | number)[][]) => {
+  const widths = rows[0]!.map((_, c) => Math.max(...rows.map((r) => String(r[c]).length)));
+  rows.forEach((r, i) => {
+    console.log(r.map((cell, c) => pad(cell, widths[c]!)).join("  "));
+    if (i === 0) console.log(widths.map((w) => "-".repeat(w)).join("  "));
+  });
+};
+
+// ---------- part 1: score vs deck size ----------
+
+function runCurve() {
+  const decksPer = Number(opt("decks", "12"));
+  const levels = Number(opt("levels", "60"));
+  const min = Number(opt("min", "20"));
+  const step = Number(opt("step", "4"));
+  const sizes: number[] = [];
+  for (let s = 40; s >= min; s -= step) sizes.push(s);
+  const strategies: ThinStrategy[] = ["smart", "random"];
+
+  console.log(
+    `PART 1: score vs deck size. ${STARTER_DECKS.length} starter decks x ${decksPer} seeds x ${levels} levels per size, ` +
+      `hand ${HAND_SIZE}, 4 plays, 3 discards, no relics. Cuts remove ${step} tiles at a time.\n`,
+  );
+
+  // strategy -> size -> scores, plus per-starter medians for the "smart" strategy
+  const scores = new Map<string, number[]>();
+  const stuck = new Map<string, number>();
+  const perStarter = new Map<string, number[]>();
+  const key = (strategy: string, size: number) => `${strategy}|${size}`;
+  const start = performance.now();
+
+  for (const starter of STARTER_DECKS) {
+    for (let d = 0; d < decksPer; d++) {
+      const base = buildStarterDeck(starter.id, ctx.targets, createRng("curve", starter.id, d));
+      for (const strategy of strategies) {
+        const rng = createRng("curve-cut", starter.id, d, strategy);
+        let deck: Tile[] = base;
+        for (const size of sizes) {
+          if (deck.length > size) {
+            const cut = tilesToCut(deck, deck.length - size, strategy, dict, { handSize: HAND_SIZE, samples: SAMPLES, rng });
+            deck = deck.filter((t) => !cut.has(t.id));
+          }
+          const k = key(strategy, size);
+          for (let l = 0; l < levels; l++) {
+            const level = createHandLevel({
+              deck,
+              targetScore: 1e9,
+              relics: [],
+              boss: null,
+              rng: createRng("curve-level", starter.id, d, size, l),
+            });
+            const r = playLevel(level, dict);
+            (scores.get(k) ?? scores.set(k, []).get(k)!).push(r.level.score);
+            if (r.stuck) stuck.set(k, (stuck.get(k) ?? 0) + 1);
+            if (strategy === "smart") {
+              const sk = `${starter.id}|${size}`;
+              (perStarter.get(sk) ?? perStarter.set(sk, []).get(sk)!).push(r.level.score);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const base = median(scores.get(key("smart", 40))!);
+  const baseRandom = median(scores.get(key("random", 40))!);
+  const rows: (string | number)[][] = [["deck size", "smart p50", "vs 40", "per cut", "smart p10-p90", "random p50", "vs 40", "stuck/lvl"]];
+  let prev = base;
+  for (const size of sizes) {
+    const s = scores.get(key("smart", size))!;
+    const r = scores.get(key("random", size))!;
+    const m = median(s);
+    rows.push([
+      size,
+      m,
+      `x${fmt(m / base, 2)}`,
+      size === 40 ? "" : `${(m - prev) / step >= 0 ? "+" : ""}${fmt((m - prev) / step, 1)}`,
+      `${percentile(s, 10)}-${percentile(s, 90)}`,
+      median(r),
+      `x${fmt(median(r) / baseRandom, 2)}`,
+      fmt((stuck.get(key("smart", size)) ?? 0) / s.length, 3),
+    ]);
+    prev = m;
+  }
+  table(rows);
+
+  const smallest = sizes[sizes.length - 1]!;
+  console.log(`\nSmart cutting by starter deck (median level score at 40 vs ${smallest} tiles):`);
+  table([
+    ["starter deck", "at 40", `at ${smallest}`, "gain"],
+    ...STARTER_DECKS.map((d) => {
+      const a = median(perStarter.get(`${d.id}|40`)!);
+      const b = median(perStarter.get(`${d.id}|${smallest}`)!);
+      return [d.name, a, b, `x${fmt(b / a, 2)}`];
+    }),
+  ]);
+  console.log(`\n${((performance.now() - start) / 1000).toFixed(0)}s\n`);
+}
+
+// ---------- part 2: full runs under removal policies ----------
+
+interface Policy {
+  name: string;
+  floor: number;
+  /** Free cuts granted when entering a shop. */
+  free?: (run: DeckRunState) => number;
+  /** Coin price of the next paid cut, given how many were already bought this run. */
+  price?: (paidSoFar: number) => number;
+  /** A pack can be traded for a cut when none of its tiles is worth taking. */
+  packCut?: boolean;
+}
+
+interface Tally {
+  removals: number;
+  paid: number;
+  spend: number;
+  stuck: boolean;
+}
+
+interface Outcome {
+  levelsCleared: number;
+  roundReached: number;
+  won: boolean;
+  finalDeck: number;
+  tally: Tally;
+}
+
+const act = (run: DeckRunState, action: Parameters<typeof deckRunReducer>[1]) => deckRunReducer(run, action, ctx);
+
+/** The deck with `cut` removed. */
+const without = (run: DeckRunState, cut: ReadonlySet<number>): DeckRunState => ({
+  ...run,
+  deck: run.deck.filter((t) => !cut.has(t.id)),
+});
+
+const medianOf = (values: Iterable<number>) => median([...values]);
+
+/** Buys relics, priciest first (price is a fair proxy for strength). */
+function buyRelics(run: DeckRunState): DeckRunState {
+  for (;;) {
+    const shop = run.shop!;
+    if (run.relics.length >= run.config.shop.relicSlots) return run;
+    let pick = -1;
+    shop.offers.forEach((o, i) => {
+      if (o?.kind === "relic" && o.price <= run.currency && (pick < 0 || o.price > shop.offers[pick]!.price)) pick = i;
+    });
+    if (pick < 0) return run;
+    const next = act(run, { type: "buy", index: pick });
+    if (next === run) return run;
+    run = next;
+  }
+}
+
+/** Applies the policy's cuts for this shop visit. Returns the run with tiles removed and coins spent. */
+function applyCuts(run: DeckRunState, policy: Policy, tally: Tally, rng: ReturnType<typeof createRng>): DeckRunState {
+  const room = run.deck.length - policy.floor;
+  if (room <= 0) return run;
+  let k = Math.min(policy.free?.(run) ?? 0, room);
+  let money = run.currency;
+  let paid = 0;
+  if (policy.price) {
+    while (k < room) {
+      const price = policy.price(tally.paid + paid);
+      if (price > money) break;
+      money -= price;
+      paid++;
+      k++;
+    }
+  }
+  if (k === 0) return run;
+  const cut = tilesToCut(run.deck, k, "smart", dict, { handSize: run.config.level.handSize, samples: SAMPLES, rng });
+  tally.removals += k;
+  tally.paid += paid;
+  tally.spend += run.currency - money;
+  return { ...without(run, cut), currency: money };
+}
+
+/** Buys the offered tiles that beat the deck's median tile, then opens a pack with what's left. */
+function buyTiles(run: DeckRunState, policy: Policy, tally: Tally, rng: ReturnType<typeof createRng>): DeckRunState {
+  const handSize = run.config.level.handSize;
+  const candidates: { index: number; price: number; tile: Tile }[] = [];
+  run.shop!.offers.forEach((o, index) => {
+    if (o?.kind !== "tile") return;
+    const spec: TileSpec = { text: o.text, mod: o.mod, wildIndex: o.wildIndex };
+    candidates.push({ index, price: o.price, tile: { id: -1 - candidates.length, ...spec } });
+  });
+  if (candidates.length > 0) {
+    const u = tileUsefulness([...run.deck, ...candidates.map((c) => c.tile)], dict, { handSize, samples: SAMPLES, rng });
+    const bar = medianOf(run.deck.map((t) => u.get(t.id) ?? 0));
+    const ranked = candidates.filter((c) => (u.get(c.tile.id) ?? 0) > bar).sort((a, b) => (u.get(b.tile.id) ?? 0) - (u.get(a.tile.id) ?? 0));
+    for (const c of ranked) {
+      if (c.price > run.currency) continue;
+      run = act(run, { type: "buy", index: c.index });
+    }
+  }
+
+  const packIndex = run.shop!.offers.findIndex((o) => o?.kind === "pack");
+  if (packIndex < 0 || run.shop!.offers[packIndex]!.price > run.currency) return run;
+  run = act(run, { type: "buy", index: packIndex });
+  const pack = run.shop!.openPack;
+  if (!pack) return run;
+
+  const options = pack.map((spec, j) => ({ j, tile: { id: -1 - j, ...spec } as Tile }));
+  const u = tileUsefulness([...run.deck, ...options.map((o) => o.tile)], dict, { handSize, samples: SAMPLES, rng });
+  const bar = medianOf(run.deck.map((t) => u.get(t.id) ?? 0));
+  const best = options.reduce((a, b) => ((u.get(b.tile.id) ?? 0) > (u.get(a.tile.id) ?? 0) ? b : a));
+  if ((u.get(best.tile.id) ?? 0) > bar) return act(run, { type: "pick-pack-tile", index: best.j });
+
+  // Nothing worth adding: trade the pack for a cut if the policy allows it.
+  run = act(run, { type: "skip-pack" });
+  if (policy.packCut && run.deck.length > policy.floor) {
+    const cut = tilesToCut(run.deck, 1, "smart", dict, { handSize, samples: SAMPLES, rng });
+    tally.removals += 1;
+    run = without(run, cut);
+  }
+  return run;
+}
+
+function simulateRun(policy: Policy, i: number): Outcome {
+  const starter = STARTER_DECKS[i % STARTER_DECKS.length]!;
+  let run = createDeckRun(ctx, `thin-${i}`, starter.id);
+  const rng = createRng("thin-run", policy.name, i);
+  const tally: Tally = { removals: 0, paid: 0, spend: 0, stuck: false };
+
+  for (let guard = 0; guard < 300 && run.phase !== "won" && run.phase !== "lost"; guard++) {
+    if (run.phase === "level") {
+      const r = playRunLevel(run, ctx);
+      run = r.run;
+      if (r.stuck) {
+        tally.stuck = true;
+        run = { ...run, phase: "lost" };
+      }
+    } else if (run.phase === "cleared") {
+      run = act(run, { type: "continue" });
+    } else {
+      // Shop: relics first, then cuts, then tiles with whatever coins remain.
+      run = buyRelics(run);
+      run = applyCuts(run, policy, tally, rng);
+      run = buyTiles(run, policy, tally, rng);
+      run = act(run, { type: "leave-shop" });
+    }
+  }
+
+  return {
+    levelsCleared: run.history.filter((r) => r.reward).length,
+    roundReached: run.round + 1,
+    won: run.phase === "won",
+    finalDeck: run.deck.length,
+    tally,
+  };
+}
+
+function runPolicies() {
+  const runs = Number(opt("runs", "200"));
+  const floor = Number(opt("floor", "24"));
+  const policies: Policy[] = [
+    { name: "no thinning", floor },
+    { name: "boss reward: 1 free cut", floor, free: (run) => (run.kindIndex === 2 ? 1 : 0) },
+    { name: "pack can become a cut", floor, packCut: true },
+    { name: "shop, 2c each", floor, price: () => 2 },
+    { name: "shop, 4c each", floor, price: () => 4 },
+    { name: "shop, 8c each", floor, price: () => 8 },
+    { name: "shop, 6c then +4 per cut", floor, price: (n) => 6 + 4 * n },
+    { name: `shop, 4c each, floor 32`, floor: 32, price: () => 4 },
+  ];
+
+  console.log(
+    `PART 2: full runs. ${runs} runs per rule (starter decks rotate, same seeds for every rule), floor ${floor} tiles unless stated.\n` +
+      `The bot buys relics first, then cuts (if the rule allows), then tiles that beat its median tile. It never rerolls or uses consumables.\n`,
+  );
+
+  const start = performance.now();
+  const results = new Map<string, Outcome[]>();
+  for (const policy of policies) {
+    const outcomes: Outcome[] = [];
+    for (let i = 0; i < runs; i++) outcomes.push(simulateRun(policy, i));
+    results.set(policy.name, outcomes);
+    console.log(`  ${pad(policy.name, 28)} ${((performance.now() - start) / 1000).toFixed(0)}s elapsed`);
+  }
+  console.log();
+
+  const baseline = results.get("no thinning")!;
+  const rows: (string | number)[][] = [
+    ["rule", "levels cleared", "vs none", "round 4+", "round 6+", "wins", "final deck", "cuts/run", "coins on cuts", "stuck"],
+  ];
+  for (const policy of policies) {
+    const o = results.get(policy.name)!;
+    const diffs = o.map((x, i) => x.levelsCleared - baseline[i]!.levelsCleared);
+    const dMean = mean(diffs);
+    const se = Math.sqrt(mean(diffs.map((d) => (d - dMean) ** 2)) / o.length);
+    rows.push([
+      policy.name,
+      fmt(mean(o.map((x) => x.levelsCleared)), 2),
+      policy.name === "no thinning" ? "" : `${dMean >= 0 ? "+" : ""}${fmt(dMean, 2)} (±${fmt(se, 2)})`,
+      pct(mean(o.map((x) => (x.roundReached >= 4 ? 1 : 0)))),
+      pct(mean(o.map((x) => (x.roundReached >= 6 ? 1 : 0)))),
+      pct(mean(o.map((x) => (x.won ? 1 : 0)))),
+      fmt(mean(o.map((x) => x.finalDeck)), 1),
+      fmt(mean(o.map((x) => x.tally.removals)), 1),
+      fmt(mean(o.map((x) => x.tally.spend)), 1),
+      pct(mean(o.map((x) => (x.tally.stuck ? 1 : 0)))),
+    ]);
+  }
+  table(rows);
+
+  console.log("\nWhere runs end without thinning (share of runs by the round they reached):");
+  const hist = new Map<number, number>();
+  for (const x of baseline) hist.set(x.roundReached, (hist.get(x.roundReached) ?? 0) + 1);
+  console.log(
+    [...hist].sort((a, b) => a[0] - b[0]).map(([r, n]) => `R${r} ${pct(n / baseline.length)}`).join("  "),
+  );
+
+  console.log(`\n${((performance.now() - start) / 1000).toFixed(0)}s`);
+}
+
+if (MODE === "curve" || MODE === "both") runCurve();
+if (MODE === "runs" || MODE === "both") runPolicies();
