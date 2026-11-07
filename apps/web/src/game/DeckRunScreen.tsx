@@ -216,10 +216,21 @@ function HandView({ level, interactive, dispatch }: HandViewProps) {
 
       <motion.section
         key={shakeKey}
-        className="flex min-h-16 flex-col items-center justify-center gap-1"
+        className="flex min-h-28 flex-col items-center justify-center gap-2"
         animate={shakeKey > 0 ? { x: [0, -10, 10, -6, 6, 0] } : undefined}
         transition={{ duration: 0.35 }}
+        aria-label="Word"
       >
+        <div className="flex w-full justify-center gap-2">
+          {Array.from({ length: Math.max(config.tileMult.length - 1, selected.length) }, (_, slot) => {
+            const id = selected[slot];
+            return id === undefined ? (
+              <div key={`empty-${slot}`} className="h-16 w-1/5 max-w-20 rounded-lg border-2 border-dashed border-tile-border/60" aria-hidden />
+            ) : (
+              <HandTile key={id} id={id} level={level} interactive={interactive} position={slot} dispatch={dispatch} className="w-1/5 max-w-20" />
+            );
+          })}
+        </div>
         <div className="text-sm text-muted">
           {lastRejection ? (
             <span className="text-bad">{REJECTION_TEXT[lastRejection]}</span>
@@ -241,44 +252,14 @@ function HandView({ level, interactive, dispatch }: HandViewProps) {
       </motion.section>
 
       <section className={`grid gap-2 ${hand.length > 8 ? "grid-cols-5" : "grid-cols-4"}`} aria-label="Hand">
-        {hand.map((id) => {
-          const tile = tiles[id]!;
-          const position = selected.indexOf(id);
-          const isSelected = position >= 0;
-          const faceDown = hidden.includes(id);
-          const label = [
-            faceDown ? "Face-down tile" : `Tile ${tile.text}, ${tilePoints(tile)} points`,
-            !faceDown && tile.mod && MOD_LABEL[tile.mod],
-            isSelected && `selected ${position + 1}`,
-          ]
-            .filter(Boolean)
-            .join(", ");
-          return (
-            <motion.button
-              key={id}
-              layout
-              initial={{ opacity: 0, y: 16 }}
-              animate={{ opacity: 1, y: isSelected ? -4 : 0 }}
-              transition={{ type: "spring", stiffness: 400, damping: 30 }}
-              whileTap={interactive ? { scale: 0.92 } : undefined}
-              onClick={() => dispatch(isSelected ? { type: "deselect", tileId: id } : { type: "select", tileId: id })}
-              disabled={!interactive}
-              aria-pressed={isSelected}
-              aria-label={label}
-              className={`relative h-16 rounded-lg border-2 text-lg font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-                isSelected
-                  ? "border-accent bg-accent-soft text-text shadow-md"
-                  : `${faceDown ? FACE_DOWN_STYLE : tile.mod ? MOD_STYLE[tile.mod] : "border-tile-border bg-tile"} hover:border-accent`
-              }`}
-            >
-              <TileText tile={tile} faceDown={faceDown} />
-              {isSelected && <span className="absolute right-1 top-0.5 text-[10px] font-bold text-accent">{position + 1}</span>}
-              {!faceDown && (
-                <span className="absolute bottom-0.5 right-1 text-[10px] font-medium text-muted tabular-nums">{tilePoints(tile)}</span>
-              )}
-            </motion.button>
-          );
-        })}
+        {hand.map((id) =>
+          // A selected tile has moved up to the word; its place stays open until it is put back or played.
+          selected.includes(id) ? (
+            <div key={id} className="h-16 rounded-lg border-2 border-dashed border-tile-border/60" aria-hidden />
+          ) : (
+            <HandTile key={id} id={id} level={level} interactive={interactive} position={-1} dispatch={dispatch} />
+          ),
+        )}
       </section>
 
       <section className="grid grid-cols-3 gap-2">
@@ -296,6 +277,53 @@ function HandView({ level, interactive, dispatch }: HandViewProps) {
         Enter plays · D discards (up to {config.discardSize}) · Backspace undoes · Esc clears
       </p>
     </>
+  );
+}
+
+/** One tile, either in the hand (`position` -1) or placed in the word at `position`. */
+function HandTile({
+  id,
+  level,
+  interactive,
+  position,
+  dispatch,
+  className = "",
+}: {
+  id: number;
+  level: HandLevelState;
+  interactive: boolean;
+  position: number;
+  dispatch(action: HandLevelAction): void;
+  className?: string;
+}) {
+  const tile = level.tiles[id]!;
+  const inWord = position >= 0;
+  const faceDown = level.hidden.includes(id);
+  const label = [
+    faceDown ? "Face-down tile" : `Tile ${tile.text}, ${tilePoints(tile)} points`,
+    !faceDown && tile.mod && MOD_LABEL[tile.mod],
+    inWord && `position ${position + 1} in the word, press to put back`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  return (
+    <motion.button
+      layout
+      layoutId={`tile-${id}`}
+      initial={{ opacity: 0, y: 16 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ type: "spring", stiffness: 400, damping: 30 }}
+      whileTap={interactive ? { scale: 0.92 } : undefined}
+      onClick={() => dispatch(inWord ? { type: "deselect", tileId: id } : { type: "select", tileId: id })}
+      disabled={!interactive}
+      aria-label={label}
+      className={`relative h-16 rounded-lg border-2 text-lg font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${className} ${
+        faceDown ? FACE_DOWN_STYLE : tile.mod ? MOD_STYLE[tile.mod] : "border-tile-border bg-tile"
+      } ${inWord ? "shadow-md ring-2 ring-accent" : "hover:border-accent"}`}
+    >
+      <TileText tile={tile} faceDown={faceDown} />
+      {!faceDown && <span className="absolute bottom-0.5 right-1 text-[10px] font-medium text-muted tabular-nums">{tilePoints(tile)}</span>}
+    </motion.button>
   );
 }
 

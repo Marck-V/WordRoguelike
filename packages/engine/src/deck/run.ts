@@ -47,7 +47,7 @@ export interface DeckRunConfig {
 export const DEFAULT_DECK_RUN: DeckRunConfig = {
   rounds: 8,
   level: DEFAULT_HAND_LEVEL,
-  baseTarget: 60,
+  baseTarget: 51,
   roundGrowth: 1.4,
   kindTargetMult: { small: 1, big: 1.35, boss: 1.7 },
   clearReward: { small: 3, big: 4, boss: 5 },

@@ -7,9 +7,12 @@ import { BOSS_PARAMS, type BossId } from "../bosses";
 import { GLASS_BONUS } from "../items";
 import { resolveWord } from "../level";
 import { getRelic } from "../relics";
-import type { Rng } from "../rng";
+import { createRng, type Rng } from "../rng";
 import { finishScore, type ScoreBreakdown, type ScoreStep } from "../scoring";
 import { tilePoints } from "./deck";
+
+/** Chance a glass tile breaks each time it is played. */
+export const GLASS_BREAK_CHANCE = 0.5;
 
 export interface HandLevelConfig {
   handSize: number;
@@ -189,10 +192,18 @@ export function scoreHandWord(state: HandLevelState, tileIds: readonly number[],
   );
 }
 
-/** Moves `ids` out of the hand and draws back up to hand size. */
+/**
+ * Moves `ids` out of the hand. New tiles take the vacated places so the hand
+ * keeps its layout; if the draw pile runs dry the gaps close up.
+ */
 function spend(state: HandLevelState, ids: readonly number[]) {
-  const hand = state.hand.filter((id) => !ids.includes(id));
   const drawPile = state.drawPile.slice();
+  const hand: number[] = [];
+  for (const id of state.hand) {
+    if (!ids.includes(id)) hand.push(id);
+    else if (drawPile.length > 0) hand.push(drawPile.shift()!);
+  }
+  // Hand size can be above the current hand (e.g. a wider hand); top up at the end.
   while (hand.length < state.config.handSize && drawPile.length > 0) hand.push(drawPile.shift()!);
   return {
     hand,
@@ -286,7 +297,12 @@ export function handLevelReducer(state: HandLevelState, action: HandLevelAction,
       const { score, memory } = scoreHandWord(state, sel, word);
       const total = state.score + score.total;
       const playsLeft = state.playsLeft - 1;
-      const glass = sel.filter((id) => state.tiles[id]!.mod === "glass");
+      // Each glass tile breaks half the time. The roll comes from the level's own state, so a replay breaks the same tiles.
+      const glass = sel.filter(
+        (id) =>
+          state.tiles[id]!.mod === "glass" &&
+          createRng("glass", id, state.targetScore, state.played.length, state.spent.length, state.score).next() < GLASS_BREAK_CHANCE,
+      );
       const next = { ...state, ...spend(state, sel) };
       return {
         ...next,

@@ -74,7 +74,8 @@ describe("playing words", () => {
     // Fix the deal so the test doesn't depend on the shuffle.
     const fresh = { ...level({ tiles: deck({}, 10) }), hand: [0, 1, 2, 3, 4, 5, 6, 7], drawPile: [8, 9] };
     const after = play(fresh, 0, 1); // "ending"
-    expect(after.hand).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
+    // New tiles take the places the played ones left.
+    expect(after.hand).toEqual([8, 9, 2, 3, 4, 5, 6, 7]);
     expect(after.drawPile).toEqual([]);
     expect(after.spent).toEqual([0, 1]);
     // Spent tiles can't be selected again.
@@ -143,10 +144,22 @@ describe("tile mods", () => {
     expect(lastTotal(s)).toBe(pointsOf("end") * 2 * 1);
   });
 
-  it("glass adds a bonus and is marked destroyed", () => {
-    const s = play(level({ tiles: deck({ 2: "glass" }) }), 2); // "ab"
-    expect(lastTotal(s)).toBe(pointsOf("ab") + 6);
-    expect(s.destroyed).toEqual([2]);
+  it("glass always adds its bonus, but breaks only about half the time", () => {
+    let broke = 0;
+    const trials = 400;
+    for (let target = 1; target <= trials; target++) {
+      const s = play(level({ tiles: deck({ 2: "glass" }), target: 1_000_000 + target }), 2); // "ab"
+      expect(lastTotal(s)).toBe(pointsOf("ab") + 6);
+      if (s.destroyed.includes(2)) broke++;
+    }
+    expect(broke / trials).toBeGreaterThan(0.4);
+    expect(broke / trials).toBeLessThan(0.6);
+  });
+
+  it("glass breaks the same way when a level is replayed", () => {
+    const a = play(level({ tiles: deck({ 2: "glass" }) }), 2);
+    const b = play(level({ tiles: deck({ 2: "glass" }) }), 2);
+    expect(a.destroyed).toEqual(b.destroyed);
   });
 });
 

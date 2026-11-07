@@ -76,10 +76,10 @@ describe("starter decks", () => {
 describe("targets", () => {
   it("rise by level kind and round, and bosses scale them", () => {
     const c = DEFAULT_DECK_RUN;
-    expect(deckTarget(c, 0, "small", null)).toBe(60);
-    expect(deckTarget(c, 0, "big", null)).toBe(80);
-    expect(deckTarget(c, 0, "boss", null)).toBe(100);
-    expect(deckTarget(c, 1, "small", null)).toBe(85);
+    expect(deckTarget(c, 0, "small", null)).toBe(50);
+    expect(deckTarget(c, 0, "big", null)).toBe(70);
+    expect(deckTarget(c, 0, "boss", null)).toBe(85);
+    expect(deckTarget(c, 1, "small", null)).toBe(70);
     expect(deckTarget(c, 0, "boss", "single-use")).toBeLessThan(deckTarget(c, 0, "boss", null));
   });
 });

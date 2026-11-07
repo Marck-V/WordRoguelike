@@ -21,7 +21,7 @@ export const DECK_CONSUMABLES: readonly { id: DeckConsumableId; name: string; de
 /** What an upgraded tile does, and what the upgrade adds to its price. */
 export const TILE_MOD_INFO: Readonly<Record<UpgradeMod, { name: string; description: string; extraPrice: number }>> = {
   gold: { name: "Gold", description: "Its points count double.", extraPrice: 2 },
-  glass: { name: "Glass", description: "+6 bonus, but it breaks when played.", extraPrice: 1 },
+  glass: { name: "Glass", description: "+6 bonus, but it has a 50% chance to break when played.", extraPrice: 1 },
   wildcard: { name: "Wild", description: "One of its letters matches any letter.", extraPrice: 3 },
 };
 
