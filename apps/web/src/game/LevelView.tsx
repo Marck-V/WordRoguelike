@@ -25,8 +25,10 @@ export const MOD_LABEL: Record<TileMod, string> = { gold: "gold", glass: "glass"
 
 export const FACE_DOWN_STYLE = "border-tile-border bg-surface-2 text-muted";
 
-export function TileText({ tile, faceDown }: { tile: Tile; faceDown?: boolean }) {
+/** `wholeWild` is deck mode, where every letter of a wild tile is wild. */
+export function TileText({ tile, faceDown, wholeWild }: { tile: Tile; faceDown?: boolean; wholeWild?: boolean }) {
   if (faceDown) return <>?</>;
+  if (tile.mod === "wildcard" && wholeWild) return <span className="text-violet-500">{"?".repeat(tile.text.length)}</span>;
   if (tile.mod !== "wildcard" || tile.wildIndex === undefined) return <>{tile.text}</>;
   return (
     <>

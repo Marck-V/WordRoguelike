@@ -7,7 +7,7 @@ import {
   enumerateWords,
   getStarterDeck,
   LEVEL_KINDS,
-  resolveWord,
+  bestHandWord,
   scoreHandWord,
   spellTiles,
   summarizeDeckRun,
@@ -30,6 +30,7 @@ const REJECTION_TEXT: Record<HandRejectReason, string> = {
   "no-discards": "No discards left this level.",
   "too-many": "Too many tiles selected.",
   "level-over": "The level is over.",
+  "no-peeks": "No flips left before your next play.",
 };
 
 export function DeckRunScreen({ run }: { run: DeckRunState }) {
@@ -145,8 +146,7 @@ function HandView({ level, interactive, dispatch }: HandViewProps) {
   // Score the selection before it's played, so the choice is informed. Face-down tiles stay a mystery.
   const estimate = useMemo(() => {
     if (selected.length === 0 || anyHidden || selected.length > config.tileMult.length - 1) return null;
-    const word = resolveWord(spellTiles(tiles, selected), dict);
-    return word ? { word, score: scoreHandWord(level, selected, word).score } : null;
+    return bestHandWord(level, selected, dict);
   }, [level, selected, tiles, dict, anyHidden, config.tileMult.length]);
 
   const [shakeKey, setShakeKey] = useState(0);
@@ -238,7 +238,7 @@ function HandView({ level, interactive, dispatch }: HandViewProps) {
             "Pick tiles to play a word, or to discard"
           ) : (
             <>
-              <span className="text-lg font-bold text-text">{preview.toUpperCase()}</span>
+              <span className="text-lg font-bold text-text">{(estimate?.word ?? preview).toUpperCase()}</span>
               {estimate ? (
                 <span className="ml-2 text-good">
                   {formatBreakdown(estimate.score)} = <b>{estimate.score.total}</b>
@@ -249,6 +249,11 @@ function HandView({ level, interactive, dispatch }: HandViewProps) {
             </>
           )}
         </div>
+        {level.boss === "face-down" && interactive && (
+          <div className="text-xs text-muted">
+            Flips left before your next play: <b className="text-text">{level.peeksLeft ?? 0}</b>
+          </div>
+        )}
       </motion.section>
 
       <section className={`grid gap-2 ${hand.length > 8 ? "grid-cols-5" : "grid-cols-4"}`} aria-label="Hand">
@@ -300,13 +305,13 @@ function HandTile({
   const inWord = position >= 0;
   const faceDown = level.hidden.includes(id);
   const label = [
-    faceDown ? "Face-down tile" : `Tile ${tile.text}, ${tilePoints(tile)} points`,
+    faceDown ? "Face-down tile" : tile.mod === "wildcard" ? `Wild tile, ${tile.text.length} letters, 0 points` : `Tile ${tile.text}, ${tilePoints(tile)} points`,
     !faceDown && tile.mod && MOD_LABEL[tile.mod],
     inWord && `position ${position + 1} in the word, press to put back`,
   ]
     .filter(Boolean)
     .join(", ");
-  return (
+  const button = (
     <motion.button
       layout
       layoutId={`tile-${id}`}
@@ -317,13 +322,29 @@ function HandTile({
       onClick={() => dispatch(inWord ? { type: "deselect", tileId: id } : { type: "select", tileId: id })}
       disabled={!interactive}
       aria-label={label}
-      className={`relative h-16 rounded-lg border-2 text-lg font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${className} ${
+      className={`relative h-16 w-full rounded-lg border-2 text-lg font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${className} ${
         faceDown ? FACE_DOWN_STYLE : tile.mod ? MOD_STYLE[tile.mod] : "border-tile-border bg-tile"
       } ${inWord ? "shadow-md ring-2 ring-accent" : "hover:border-accent"}`}
     >
-      <TileText tile={tile} faceDown={faceDown} />
+      <TileText tile={tile} faceDown={faceDown} wholeWild />
       {!faceDown && <span className="absolute bottom-0.5 right-1 text-[10px] font-medium text-muted tabular-nums">{tilePoints(tile)}</span>}
     </motion.button>
+  );
+  // Face-down tiles in the hand get a flip button beside the tile itself (buttons can't nest).
+  if (!faceDown || inWord) return button;
+  const peeks = level.peeksLeft ?? 0;
+  return (
+    <div className="relative">
+      {button}
+      <button
+        onClick={() => dispatch({ type: "peek", tileId: id })}
+        disabled={!interactive || peeks <= 0}
+        aria-label={`Flip face-down tile (${peeks} flips left)`}
+        className="absolute left-1 top-1 rounded bg-accent px-1 text-[10px] font-bold uppercase text-white disabled:bg-surface-2 disabled:text-muted"
+      >
+        Flip
+      </button>
+    </div>
   );
 }
 
@@ -341,7 +362,8 @@ function Pips({ count, total, className, label }: { count: number; total: number
 function DrawPile({ level }: { level: HandLevelState }) {
   const counts = new Map<string, number>();
   for (const id of level.drawPile) {
-    const text = level.hidden.includes(id) ? "?" : level.tiles[id]!.text;
+    const tile = level.tiles[id]!;
+    const text = level.hidden.includes(id) ? "?" : tile.mod === "wildcard" ? "?".repeat(tile.text.length) : tile.text;
     counts.set(text, (counts.get(text) ?? 0) + 1);
   }
   const entries = [...counts].sort((a, b) => a[0].localeCompare(b[0]));

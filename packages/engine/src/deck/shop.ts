@@ -22,7 +22,7 @@ export const DECK_CONSUMABLES: readonly { id: DeckConsumableId; name: string; de
 export const TILE_MOD_INFO: Readonly<Record<UpgradeMod, { name: string; description: string; extraPrice: number }>> = {
   gold: { name: "Gold", description: "Its points count double.", extraPrice: 2 },
   glass: { name: "Glass", description: "+6 bonus, but it has a 50% chance to break when played.", extraPrice: 1 },
-  wildcard: { name: "Wild", description: "One of its letters matches any letter.", extraPrice: 3 },
+  wildcard: { name: "Wild", description: "Becomes any letters you need, but its letters score 0.", extraPrice: 4 },
 };
 
 export type PackId = "standard" | "beginnings" | "endings" | "upgraded" | "heavy";
@@ -120,13 +120,13 @@ function weightedPick<T>(rng: Rng, items: readonly T[], weight: (item: T) => num
 }
 
 const MODS: readonly UpgradeMod[] = ["gold", "glass", "wildcard"];
+const NO_WILD: readonly UpgradeMod[] = ["gold", "glass"];
 
 /** A fragment from `fragments`, upgraded with probability `modChance`. */
-function randomTile(rng: Rng, fragments: readonly [string, number][], modChance: number): TileSpec {
+function randomTile(rng: Rng, fragments: readonly [string, number][], modChance: number, mods = MODS): TileSpec {
   const text = weightedFragment(rng, fragments);
   if (rng.next() >= modChance) return { text };
-  const mod = rng.pick(MODS);
-  return mod === "wildcard" ? { text, mod, wildIndex: rng.int(text.length) } : { text, mod };
+  return { text, mod: rng.pick(mods) };
 }
 
 export const tileSpecPrice = (spec: TileSpec, config: DeckShopConfig) =>
@@ -215,7 +215,8 @@ export function openTilePack(opts: {
   const tiles: TileSpec[] = [];
   const seen = new Set<string>();
   for (let guard = 0; tiles.length < pack.size && guard < 500; guard++) {
-    const spec = randomTile(rng, fragments, pack.modChance);
+    // Heavy tiles are there for their points, which a wild tile would throw away.
+    const spec = randomTile(rng, fragments, pack.modChance, pack.id === "heavy" ? NO_WILD : MODS);
     if (seen.has(spec.text)) continue;
     seen.add(spec.text);
     tiles.push(spec);

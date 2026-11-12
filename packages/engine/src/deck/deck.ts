@@ -10,8 +10,9 @@ export const LETTER_VALUE: Readonly<Record<string, number>> = {
   n: 1, o: 1, p: 3, q: 10, r: 1, s: 1, t: 1, u: 1, v: 4, w: 4, x: 8, y: 4, z: 10,
 };
 
-/** Points a tile adds to a word: the sum of its letter values. */
-export const tilePoints = (tile: Tile) => [...tile.text].reduce((s, c) => s + (LETTER_VALUE[c] ?? 0), 0);
+/** Points a tile adds to a word: the sum of its letter values. Wild letters are worth nothing. */
+export const tilePoints = (tile: Tile) =>
+  tile.mod === "wildcard" ? 0 : [...tile.text].reduce((s, c) => s + (LETTER_VALUE[c] ?? 0), 0);
 
 export type StarterDeckId = "classic" | "gerund" | "latinate" | "prefixer" | "grab-bag";
 
@@ -47,7 +48,7 @@ export const STARTER_DECKS: readonly StarterDeck[] = [
   {
     id: "latinate",
     name: "Latinate",
-    description: "Built from -tion and -sion words. Boom or bust. +1 discard every level.",
+    description: "Built from -tion and -sion words. +1 discard every level.",
     filter: (t) => /(tion|sion)$/.test(t.word),
     perk: { discards: 1 },
   },

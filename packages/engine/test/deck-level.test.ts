@@ -197,6 +197,43 @@ describe("deck-mode relics", () => {
   });
 });
 
+describe("wild tiles", () => {
+  // Tile 4 ("cd") is wild, so "ab" + wild reads "ab??".
+  const wild = () => level({ tiles: deck({ 4: "wildcard" }) });
+
+  it("scores 0 for its letters", () => {
+    expect(tilePoints({ id: 0, text: "qz", mod: "wildcard" })).toBe(0);
+    const s = play(wild(), 2, 4);
+    expect(lastTotal(s)).toBe(pointsOf("ab") * 2);
+  });
+
+  it("becomes whatever word fits, alphabetical when scores tie", () => {
+    // "ab??" matches "abba" and "abcd", which score the same.
+    expect(play(wild(), 2, 4).played[0]!.word).toBe("abba");
+    expect(play(wild(), 4, 2).played[0]!.word).toBe("cdab");
+  });
+
+  it("prefers a common word when scores tie", () => {
+    const withCommon = createDictionary({ accept: [...dict.accept], common: ["abcd"], version: "test" });
+    const s = [...select(2, 4), { type: "play" } as const].reduce((st, a) => handLevelReducer(st, a, withCommon), wild());
+    expect(s.played[0]!.word).toBe("abcd");
+  });
+
+  it("picks the word a relic scores highest", () => {
+    // "ab??" could be "abcd" or "abee"; Doubles pays +3 for "abee".
+    const d = createDictionary({ accept: ["abcd", "abee"], common: [], version: "test" });
+    const s0 = level({ tiles: deck({ 4: "wildcard" }), relics: ["doubles"] });
+    const s = [...select(2, 4), { type: "play" } as const].reduce((st, a) => handLevelReducer(st, a, d), s0);
+    expect(s.played[0]!.word).toBe("abee");
+  });
+
+  it("rejects patterns no word matches", () => {
+    const s = play(wild(), 0, 4); // "end??": no 5-letter words
+    expect(s.lastRejection).toBe("not-a-word");
+    expect(s.played).toHaveLength(0);
+  });
+});
+
 describe("deck-mode bosses", () => {
   it("the Miser removes discards", () => {
     expect(level({ boss: "single-use" }).discardsLeft).toBe(0);
@@ -210,6 +247,35 @@ describe("deck-mode bosses", () => {
       const after = act(s, ...select(id), { type: "discard" });
       expect(after.hidden).not.toContain(id);
     }
+  });
+
+  it("the Shroud lets you flip a limited number of tiles per play, and flips are permanent", () => {
+    const s0 = level({ boss: "face-down", tiles: deck({}, 10) });
+    // Make three face-down tiles sit in the hand so the limit can be hit.
+    const s = { ...s0, hidden: s0.hand.slice(0, 3) };
+    expect(s.peeksLeft).toBe(BOSS_PARAMS.peeksPerPlay);
+
+    const [a, b, c] = s.hidden as [number, number, number];
+    const two = act(s, { type: "peek", tileId: a }, { type: "peek", tileId: b });
+    expect(two.hidden).toEqual([c]);
+    expect(two.peeksLeft).toBe(0);
+
+    const blocked = act(two, { type: "peek", tileId: c });
+    expect(blocked.hidden).toEqual([c]);
+    expect(blocked.lastRejection).toBe("no-peeks");
+
+    // A face-up tile can't be peeked, and costs nothing.
+    expect(act(s, { type: "peek", tileId: s.hand[5]! }).peeksLeft).toBe(2);
+
+    // Playing a word restores the flips; flipped tiles stay face up.
+    const played = play({ ...two, hand: [...two.hand] }, 0, 1);
+    expect(played.peeksLeft).toBe(BOSS_PARAMS.peeksPerPlay);
+    expect(played.hidden).not.toContain(a);
+  });
+
+  it("peeking does nothing outside the Shroud", () => {
+    const s = level();
+    expect(act(s, { type: "peek", tileId: 0 })).toEqual(s);
   });
 
   it("the Hex curses tiles, which cost points", () => {
@@ -282,14 +348,13 @@ describe("no word left to play", () => {
     expect(s.stuck).toBe(true);
   });
 
-  it("counts a wildcard as any letter", () => {
-    // "cd" wild at index 1 reads "c?", which with "ab" spells "cdab".
-    const rescued = junk(JUNK).map((t, i) => (i === 0 ? { ...t, text: "cd", mod: "wildcard" as const, wildIndex: 1 } : t));
-    rescued[1] = { id: 1, text: "ab" };
+  it("counts every letter of a wild tile as any letter", () => {
+    // Wild "zz" reads "??", which spells "ab" on its own.
+    const rescued = junk(JUNK).map((t, i) => (i === 0 ? { ...t, mod: "wildcard" as const } : t));
     expect(hasPlayableWord(make(rescued), dict)).toBe(true);
 
-    // "zz" wild at index 0 reads "?z", which still spells nothing here.
-    const hopeless = junk(JUNK).map((t, i) => (i === 0 ? { ...t, mod: "wildcard" as const, wildIndex: 0 } : t));
+    // A 5-letter wild tile with 2-letter junk only reaches lengths 5, 7, 9 and 11; no word has those.
+    const hopeless = junk(JUNK).map((t, i) => (i === 0 ? { ...t, text: "zzzzz", mod: "wildcard" as const } : t));
     expect(hasPlayableWord(make(hopeless), dict)).toBe(false);
   });
 

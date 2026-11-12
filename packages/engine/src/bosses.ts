@@ -17,6 +17,8 @@ export interface BossDef {
 
 export const BOSS_PARAMS = {
   faceDownTiles: 6,
+  /** Face-down tiles a player can flip in deck mode before each play. */
+  peeksPerPlay: 2,
   timeLimitSeconds: 120,
   multCap: 2,
   /** Deck mode's mult starts at the tile count (1-4), so its cap sits higher. */
@@ -38,7 +40,7 @@ export const BOSSES: readonly BossDef[] = [
     description: `${BOSS_PARAMS.faceDownTiles} tiles are face down until you use them in a word.`,
     targetFactor: 0.9,
     deck: {
-      description: `${BOSS_PARAMS.faceDownTiles} tiles in your deck are face down until you play or discard them.`,
+      description: `${BOSS_PARAMS.faceDownTiles} tiles in your deck are face down. You can flip ${BOSS_PARAMS.peeksPerPlay} per play to see them, and flipped tiles stay face up.`,
       targetFactor: 0.9,
     },
   },

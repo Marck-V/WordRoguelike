@@ -41,7 +41,7 @@ function TileFace({ spec, size = "md" }: { spec: TileSpec; size?: "sm" | "md" })
         size === "md" ? "h-14 min-w-16 px-3 text-lg" : "h-10 min-w-12 px-2 text-sm"
       } ${spec.mod ? MOD_STYLE[spec.mod] : "border-tile-border bg-tile"}`}
     >
-      <TileText tile={tile} />
+      <TileText tile={tile} wholeWild />
       <span className="absolute bottom-0 right-1 text-[10px] font-medium text-muted">{tileSpecPoints(spec)}</span>
     </span>
   );
@@ -242,7 +242,7 @@ function PackChoice({ name, pack, onPick, onSkip }: { name: string; pack: TileSp
             animate={{ opacity: 1, y: 0, transition: { delay: i * 0.06 } }}
             whileTap={{ scale: 0.95 }}
             onClick={() => onPick(i)}
-            aria-label={`Keep ${spec.text}, ${tileSpecPoints(spec)} points${spec.mod ? `, ${spec.mod}` : ""}`}
+            aria-label={`Keep ${spec.mod === "wildcard" ? `a ${spec.text.length}-letter wild tile` : spec.text}, ${tileSpecPoints(spec)} points${spec.mod ? `, ${spec.mod}` : ""}`}
             className="flex flex-col items-center gap-1 rounded-lg bg-surface p-2 hover:ring-2 hover:ring-accent focus-visible:outline-2 focus-visible:outline-accent"
           >
             <TileFace spec={spec} />
@@ -264,12 +264,12 @@ function DeckList({ deck }: { deck: Tile[] }) {
         {sorted.map((tile) => (
           <span
             key={tile.id}
-            aria-label={`${tile.text}, ${tilePoints(tile)} points${tile.mod ? `, ${tile.mod}` : ""}`}
+            aria-label={`${tile.mod === "wildcard" ? `${tile.text.length}-letter wild tile` : tile.text}, ${tilePoints(tile)} points${tile.mod ? `, ${tile.mod}` : ""}`}
             className={`relative grid h-10 place-items-center rounded-md border-2 text-sm font-semibold ${
               tile.mod ? MOD_STYLE[tile.mod] : "border-tile-border bg-tile"
             }`}
           >
-            <TileText tile={tile} />
+            <TileText tile={tile} wholeWild />
             <span className="absolute bottom-0 right-0.5 text-[9px] font-medium text-muted">{tilePoints(tile)}</span>
           </span>
         ))}

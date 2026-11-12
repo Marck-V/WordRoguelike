@@ -5,7 +5,6 @@ import type { Dictionary } from "../dictionary";
 import type { Tile } from "../board/types";
 import { BOSS_PARAMS, type BossId } from "../bosses";
 import { GLASS_BONUS } from "../items";
-import { resolveWord } from "../level";
 import { getRelic } from "../relics";
 import { createRng, type Rng } from "../rng";
 import { finishScore, type ScoreBreakdown, type ScoreStep } from "../scoring";
@@ -38,7 +37,7 @@ export interface PlayedWord {
   score: ScoreBreakdown;
 }
 
-export type HandRejectReason = "empty" | "not-a-word" | "boss-rule" | "no-discards" | "too-many" | "level-over";
+export type HandRejectReason = "empty" | "not-a-word" | "boss-rule" | "no-discards" | "too-many" | "level-over" | "no-peeks";
 
 export interface HandLevelState {
   config: HandLevelConfig;
@@ -52,8 +51,10 @@ export interface HandLevelState {
   hand: number[];
   /** Played or discarded this level. */
   spent: number[];
-  /** Face-down tiles not yet played or discarded. */
+  /** Face-down tiles not yet flipped, played or discarded. */
   hidden: number[];
+  /** Flips left before the next play (The Shroud). Missing on levels saved before flipping existed. */
+  peeksLeft?: number;
   /** Glass tiles that broke; the run removes them from the deck. */
   destroyed: number[];
   selected: number[];
@@ -76,6 +77,8 @@ export type HandLevelAction =
   /** Removes one tile from the selection, keeping the order of the rest. */
   | { type: "deselect"; tileId: number }
   | { type: "clear" }
+  /** Turns a face-down tile in the hand face up for good. Costs one flip. */
+  | { type: "peek"; tileId: number }
   | { type: "play" }
   | { type: "discard" }
   | { type: "timeout" };
@@ -120,6 +123,7 @@ export function createHandLevel({ deck, targetScore, relics, boss, rng, config =
     drawPile: order.slice(handSize),
     spent: [],
     hidden,
+    peeksLeft: boss === "face-down" ? BOSS_PARAMS.peeksPerPlay : 0,
     destroyed: [],
     selected: [],
     targetScore,
@@ -134,15 +138,70 @@ export function createHandLevel({ deck, targetScore, relics, boss, rng, config =
   };
 }
 
-/** The selected tiles spelled out, with "?" at wildcard positions. */
+/** The selected tiles spelled out. Every letter of a wild tile is a "?". */
 export function spellTiles(tiles: Readonly<Record<number, Tile>>, ids: readonly number[]): string {
   return ids
     .map((id) => {
       const t = tiles[id]!;
-      if (t.mod !== "wildcard" || t.wildIndex === undefined) return t.text;
-      return t.text.slice(0, t.wildIndex) + "?" + t.text.slice(t.wildIndex + 1);
+      return t.mod === "wildcard" ? "?".repeat(t.text.length) : t.text;
     })
     .join("");
+}
+
+const wordsByLength = new WeakMap<Dictionary, Map<number, string[]>>();
+
+/** Accepted words of length `n`, alphabetical. Built once per dictionary. */
+function wordsOfLength(dict: Dictionary, n: number): readonly string[] {
+  let byLength = wordsByLength.get(dict);
+  if (!byLength) {
+    byLength = new Map();
+    for (const w of dict.accept) {
+      const list = byLength.get(w.length);
+      if (list) list.push(w);
+      else byLength.set(w.length, [w]);
+    }
+    for (const list of byLength.values()) list.sort();
+    wordsByLength.set(dict, byLength);
+  }
+  return byLength.get(n) ?? [];
+}
+
+/** Every accepted word matching `pattern`, where "?" matches any letter, alphabetical. */
+export function* matchPattern(pattern: string, dict: Dictionary): Generator<string> {
+  const wild = pattern.indexOf("?");
+  if (wild < 0) {
+    if (dict.accept.has(pattern)) yield pattern;
+    return;
+  }
+  // Letters before the first "?" must start some word.
+  const head = pattern.slice(0, wild);
+  if (head && !dict.prefixes.has(head)) return;
+  outer: for (const w of wordsOfLength(dict, pattern.length)) {
+    for (let i = 0; i < pattern.length; i++) {
+      const c = pattern[i]!;
+      if (c !== "?" && c !== w[i]) continue outer;
+    }
+    yield w;
+  }
+}
+
+/**
+ * The word a selection plays as. Wild tiles become whatever word scores the
+ * most (common words, then alphabetical order, break ties), or null when the
+ * tiles spell no word.
+ */
+export function bestHandWord(state: HandLevelState, tileIds: readonly number[], dict: Dictionary) {
+  let best: { word: string; score: ScoreBreakdown; memory: Record<string, number> } | null = null;
+  let bestCommon = false;
+  for (const word of matchPattern(spellTiles(state.tiles, tileIds), dict)) {
+    const { score, memory } = scoreHandWord(state, tileIds, word);
+    const common = dict.common.has(word);
+    if (!best || score.total > best.score.total || (score.total === best.score.total && common && !bestCommon)) {
+      best = { word, score, memory };
+      bestCommon = common;
+    }
+  }
+  return best;
 }
 
 /** points (letter values, gold doubled) + tile bonuses, times mult by tile count, then relics. */
@@ -219,7 +278,7 @@ const maxSelect = (config: HandLevelConfig) => Math.max(config.tileMult.length -
 /**
  * True when some ordered selection of tiles from the hand spells an accepted
  * word the boss rules allow. Face-down tiles count (a player can play them
- * blind), and wildcard tiles are tried as every letter.
+ * blind), and wild tiles match any letters.
  */
 export function hasPlayableWord(state: HandLevelState, dict: Dictionary): boolean {
   const maxTiles = state.config.tileMult.length - 1;
@@ -227,7 +286,7 @@ export function hasPlayableWord(state: HandLevelState, dict: Dictionary): boolea
   const picked: number[] = [];
 
   const walk = (): boolean => {
-    if (picked.length >= minTiles && resolveWord(spellTiles(state.tiles, picked), dict)) return true;
+    if (picked.length >= minTiles && !matchPattern(spellTiles(state.tiles, picked), dict).next().done) return true;
     if (picked.length === maxTiles) return false;
     for (const id of state.hand) {
       if (picked.includes(id)) continue;
@@ -268,6 +327,12 @@ export function handLevelReducer(state: HandLevelState, action: HandLevelAction,
       return { ...state, selected: state.selected.filter((id) => id !== action.tileId), lastRejection: null };
     case "clear":
       return { ...state, selected: [], lastRejection: null };
+    case "peek": {
+      if (!state.hidden.includes(action.tileId) || !state.hand.includes(action.tileId)) return state;
+      const left = state.peeksLeft ?? BOSS_PARAMS.peeksPerPlay;
+      if (left <= 0) return { ...state, lastRejection: "no-peeks" };
+      return { ...state, hidden: state.hidden.filter((id) => id !== action.tileId), peeksLeft: left - 1, lastRejection: null };
+    }
     case "timeout":
       return state.timeLimitSeconds === null ? state : { ...state, selected: [], status: "lost" };
 
@@ -291,10 +356,10 @@ export function handLevelReducer(state: HandLevelState, action: HandLevelAction,
       if (sel.length === 0) return { ...state, lastRejection: "empty" };
       if (sel.length > state.config.tileMult.length - 1) return { ...state, lastRejection: "too-many" };
       if (state.boss === "no-singles" && sel.length === 1) return { ...state, lastRejection: "boss-rule" };
-      const word = resolveWord(spellTiles(state.tiles, sel), dict);
-      if (!word) return { ...state, lastRejection: "not-a-word" };
+      const best = bestHandWord(state, sel, dict);
+      if (!best) return { ...state, lastRejection: "not-a-word" };
 
-      const { score, memory } = scoreHandWord(state, sel, word);
+      const { word, score, memory } = best;
       const total = state.score + score.total;
       const playsLeft = state.playsLeft - 1;
       // Each glass tile breaks half the time. The roll comes from the level's own state, so a replay breaks the same tiles.
@@ -310,6 +375,7 @@ export function handLevelReducer(state: HandLevelState, action: HandLevelAction,
         playsLeft,
         played: [...state.played, { word, tileIds: sel, score }],
         relicMemory: memory,
+        peeksLeft: state.boss === "face-down" ? BOSS_PARAMS.peeksPerPlay : 0,
         destroyed: [...state.destroyed, ...glass],
         status: total >= state.targetScore ? "won" : playsLeft === 0 || next.hand.length === 0 ? "lost" : "playing",
         lastRejection: null,
