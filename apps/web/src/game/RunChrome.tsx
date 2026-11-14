@@ -24,14 +24,17 @@ interface HeaderProps {
   inShop: boolean;
   currency: number;
   onHome(): void;
+  /** Set on the daily run: its date. */
+  daily?: string;
 }
 
-export function RunHeader({ round, rounds, kindIndex, inShop, currency, onHome }: HeaderProps) {
+export function RunHeader({ round, rounds, kindIndex, inShop, currency, onHome, daily }: HeaderProps) {
   const kind = LEVEL_KINDS[kindIndex]!;
   return (
     <header className="flex items-center justify-between gap-3">
       <div>
         <div className="text-xs uppercase tracking-wide text-muted">
+          {daily && <span className="mr-2 rounded bg-violet-600 px-1.5 py-0.5 font-semibold text-white">Daily {daily}</span>}
           Round {round + 1} / {rounds}
         </div>
         <div className="flex items-center gap-2">
@@ -185,7 +188,8 @@ interface SummaryPanelProps {
   summary: RunSummary;
   rounds: number;
   onHome(): void;
-  onNewRun(): void;
+  /** Left out for the daily run, which has one try. */
+  onNewRun?(): void;
   children?: React.ReactNode;
 }
 
@@ -219,9 +223,11 @@ export function RunSummaryPanel({ won, lostReason, summary, rounds, onHome, onNe
       {children}
       <div className="mt-3 flex justify-center gap-2">
         <ActionButton onClick={onHome}>Home</ActionButton>
-        <ActionButton onClick={onNewRun} primary>
-          New run
-        </ActionButton>
+        {onNewRun && (
+          <ActionButton onClick={onNewRun} primary>
+            New run
+          </ActionButton>
+        )}
       </div>
     </motion.section>
   );

@@ -17,6 +17,7 @@ import {
   type HandLevelState,
   type HandRejectReason,
 } from "@wr/engine";
+import { DailyResult } from "./Daily";
 import { DeckShopView } from "./DeckShopView";
 import { ConsumableBar, RelicBar } from "./Inventory";
 import { ActionButton, CountUp, FACE_DOWN_STYLE, FoundList, MOD_LABEL, MOD_STYLE, TileText, formatBreakdown } from "./LevelView";
@@ -34,7 +35,8 @@ const REJECTION_TEXT: Record<HandRejectReason, string> = {
 };
 
 export function DeckRunScreen({ run }: { run: DeckRunState }) {
-  const { startRun, goHome, actDeck } = useGame();
+  const { startRun, goHome, actDeck, playingDaily, daily } = useGame();
+  const dailyRecord = playingDaily ? daily : null;
   const dispatch = useCallback((action: HandLevelAction) => actDeck({ type: "level", action }), [actDeck]);
   const onTimeout = useCallback(() => dispatch({ type: "timeout" }), [dispatch]);
   const lastPlay = run.level.played.at(-1);
@@ -45,6 +47,7 @@ export function DeckRunScreen({ run }: { run: DeckRunState }) {
   return (
     <main className="mx-auto flex max-w-xl flex-col gap-4 px-4 pt-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
       <RunHeader
+        daily={dailyRecord?.date}
         round={run.round}
         rounds={run.config.rounds}
         kindIndex={run.kindIndex}
@@ -83,9 +86,13 @@ export function DeckRunScreen({ run }: { run: DeckRunState }) {
               summary={summarizeDeckRun(run)}
               rounds={run.config.rounds}
               onHome={goHome}
-              onNewRun={() => startRun(run.starterDeck)}
+              onNewRun={dailyRecord ? undefined : () => startRun(run.starterDeck)}
             >
-              <p className="mt-3 text-center text-sm text-muted">Deck: {getStarterDeck(run.starterDeck).name}</p>
+              {dailyRecord ? (
+                <DailyResult record={dailyRecord} />
+              ) : (
+                <p className="mt-3 text-center text-sm text-muted">Deck: {getStarterDeck(run.starterDeck).name}</p>
+              )}
             </RunSummaryPanel>
           )}
           <HandView level={run.level} interactive={run.phase === "level"} dispatch={dispatch} />
@@ -96,7 +103,8 @@ export function DeckRunScreen({ run }: { run: DeckRunState }) {
           />
           <FoundList found={run.level.played.map((p) => ({ ...p, isTarget: false }))} />
           <DrawPile level={run.level} />
-          <DeckDebugPanel run={run} />
+          {/* The debug panel lists every word in the hand, which would hand out answers in the daily. */}
+          {!dailyRecord && <DeckDebugPanel run={run} />}
         </>
       )}
     </main>

@@ -153,7 +153,7 @@ export function DeckShopView({ run, act }: { run: DeckRunState; act(action: Deck
   };
 
   const nextIsBoss = run.kindIndex === LEVEL_KINDS.length - 2;
-  const nextBoss = nextIsBoss ? bossForRound(run.seed, run.round) : null;
+  const nextBoss = nextIsBoss ? bossForRound(run.seed, run.round, run.config.excludedBosses) : null;
 
   return (
     <section className="flex flex-col gap-4" aria-label="Shop">

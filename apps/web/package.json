@@ -7,9 +7,11 @@
     "copy-data": "node scripts/copy-data.mjs",
     "dev": "npm run copy-data && next dev",
     "build": "npm run copy-data && next build",
-    "start": "next start"
+    "start": "next start",
+    "db:migrate": "node scripts/migrate.mjs"
   },
   "dependencies": {
+    "@neondatabase/serverless": "^1.2.1",
     "@wr/engine": "*",
     "idb": "^8.0.4",
     "motion": "^14.7.1",

@@ -1,4 +1,4 @@
-import type { DeckRunState, RunState } from "@wr/engine";
+import type { DeckRunAction, DeckRunState, RunState } from "@wr/engine";
 
 /** A board-mode or deck-mode run. Deck runs carry `mode: "deck"`. */
 export type AnyRun = RunState | DeckRunState;
@@ -88,3 +88,33 @@ export const EMPTY_SAVE: SaveData = {
   settings: DEFAULT_SETTINGS,
   unlocks: [],
 };
+
+/** This browser's anonymous leaderboard identity. The token is a secret: it is the only proof of who posted a score. */
+export interface PlayerIdentity {
+  id: string;
+  token: string;
+  name: string;
+}
+
+/** What the server recorded for a finished daily run. */
+export interface DailySubmission {
+  levelsCleared: number;
+  totalScore: number;
+  won: boolean;
+  /** False when the run was played under different rules than the day started on. */
+  ranked: boolean;
+  rank: number | null;
+  rankedCount: number;
+}
+
+/** Today's (or the last) daily run played in this browser, kept apart from the regular run. */
+export interface DailyRecord {
+  date: string;
+  seed: string;
+  run: DeckRunState;
+  /** Every action that changed the run, in order; the server replays these to score it. */
+  actions: DeckRunAction[];
+  startedAt: number;
+  /** Null until the server accepts the finished run. */
+  submitted: DailySubmission | null;
+}

@@ -2,7 +2,7 @@
 
 A browser word game with a roguelike run structure. Each board is 20 word-fragment tiles built from five hidden words. Chain 1–4 tiles into words to hit a score target before your submissions run out. Clear levels to earn coins, buy relics and tile upgrades between levels, and survive eight rounds of small, big and boss levels.
 
-Single-player runs entirely in the browser: boards, scoring and saves need no server. A daily challenge and head-to-head mode are planned and will use the same engine on the server.
+Single-player runs entirely in the browser: boards, scoring and saves need no server. The daily run has a leaderboard: the server replays each player's run with the same engine to score it. Head-to-head is planned.
 
 ## Getting started
 
@@ -20,6 +20,7 @@ npm run dev          # http://localhost:3000
 | `npm run typecheck` | Type-checks every package |
 | `npm run words:build` | Rebuilds the word lists and target splits in `packages/words/data` |
 | `npm run board:report -- 1000 5` | Generates 1,000 boards, prints quality and timing stats, and shows 5 sample boards |
+| `npm run db:migrate` | Creates the leaderboard tables in the database at `DATABASE_URL` |
 
 Add `?seed=anything` to the URL to replay a specific run, e.g. for bug reports.
 
@@ -30,7 +31,7 @@ packages/
   words/    Build-time scripts that produce the word data (committed in data/)
   engine/   Pure TypeScript game rules: no React, no DOM, no I/O
 apps/
-  web/      Next.js app: UI, local saves, sound
+  web/      Next.js app: UI, local saves, sound, and the daily-run API (src/server, src/app/api)
 ```
 
 **The engine is the single source of truth for rules.** Everything is a pure function of state and action:
@@ -39,7 +40,7 @@ apps/
 - `levelReducer(level, action, dict)` handles selecting tiles, submitting words, scoring and win/lose.
 - `runReducer(run, action, ctx)` handles rounds, rewards, the shop, consumables and boss levels.
 
-Because of this, the same seed and the same list of actions always produce the same run. The planned daily challenge relies on that: the server replays a player's actions with this same engine and computes the official score itself.
+Because of this, the same seed and the same list of actions always produce the same run. The daily run relies on that: the server replays a player's actions with this same engine and computes the official score itself.
 
 The web app holds the run in a Zustand store, sends each action through `runReducer`, and auto-saves the result.
 
@@ -89,6 +90,27 @@ Single-player needs no account and no server calls after the page and word lists
 
 An installable PWA with a service worker is planned so the game also loads with no connection.
 
+## Daily run
+
+One deck-mode run per UTC day, the same for everyone, with a leaderboard.
+
+- **Seed:** `HMAC(DAILY_SEED_SECRET, date)`, made on the server and handed out by `POST /api/daily/start`, so nobody can play tomorrow's run early. The starter deck is picked from the seed.
+- **One try:** starting records an attempt; starting again resumes it. The browser keeps the run and every action that changed it, so a reload picks up where it left off.
+- **Scoring:** when the run ends, the browser sends the action list. The server replays it (`replayDailyRun` in `packages/engine/src/deck/daily.ts`), and only a finished run counts. Ranking is levels cleared, then total score, then who finished first.
+- **No time-limit boss:** the server can't check a player's clock, so the daily leaves that boss out.
+- **Rule changes:** each day locks in `RULES_VERSION` (bump it in `daily.ts` whenever scoring, targets, the shop, relics or tiles change) and the dictionary version when its first player starts. Runs replayed under other rules are stored but not ranked, so ship rule changes just after 00:00 UTC.
+- **Players** are anonymous: the browser keeps a random id and a secret token, and the server stores only a hash of the token. Names are 3–16 characters and are checked against `packages/words/data/blocklist.txt`.
+- **Known limits:** the run state lives in the browser, so someone using devtools can see the draw order and face-down tiles. Clearing browser data gives a new identity.
+
+Without `DATABASE_URL`, the API uses an in-memory store, so `npm run dev` works with no database (the leaderboard resets when the server restarts).
+
+### Deploying (Vercel + Neon)
+
+1. Push the repo to GitHub and import it on Vercel with **Root Directory** `apps/web`.
+2. Add the Neon Postgres integration from the Vercel marketplace. It sets `DATABASE_URL`.
+3. Add an environment variable `DAILY_SEED_SECRET` set to a long random string (e.g. `openssl rand -base64 32`). Never change it, or past days' seeds change.
+4. Create the tables once: `DATABASE_URL=... npm run db:migrate`.
+
 ## Accessibility
 
 - Every tile is a real button with a descriptive label (text, modifier, selection order). The tile grid and actions are fully keyboard operable: Tab and Enter to pick tiles, Enter to submit, Backspace to undo, Escape to clear.
@@ -99,4 +121,4 @@ An installable PWA with a service worker is planned so the game also loads with 
 
 ## Roadmap
 
-1. ~~Engine foundation~~ · 2. ~~Playable level~~ · 3. ~~Run loop~~ · 4. ~~Shop and relics~~ · 5. ~~Boss levels~~ · 6. ~~Local saves~~ · 7. Offline PWA · 8. ~~Polish~~ · 9. Daily challenge · 10. Live daily leaderboard · 11. Head-to-head
+1. ~~Engine foundation~~ · 2. ~~Playable level~~ · 3. ~~Run loop~~ · 4. ~~Shop and relics~~ · 5. ~~Boss levels~~ · 6. ~~Local saves~~ · 7. Offline PWA · 8. ~~Polish~~ · 9. ~~Daily challenge~~ · 10. ~~Daily leaderboard~~ (not deployed yet) · 11. Head-to-head

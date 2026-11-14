@@ -5,6 +5,8 @@ import {
   DEFAULT_SETTINGS,
   EMPTY_STATS,
   type ActiveRunRecord,
+  type DailyRecord,
+  type PlayerIdentity,
   type RunRecord,
   type SaveData,
   type Settings,
@@ -14,8 +16,8 @@ import {
 
 interface SaveSchema extends DBSchema {
   kv: {
-    key: "activeRun" | "stats" | "settings";
-    value: ActiveRunRecord | Stats | Settings;
+    key: "activeRun" | "stats" | "settings" | "daily" | "player";
+    value: ActiveRunRecord | Stats | Settings | DailyRecord | PlayerIdentity;
   };
   history: { key: number; value: RunRecord };
   unlocks: { key: string; value: Unlock };
@@ -84,7 +86,8 @@ export async function replaceSave(db: SaveDb, data: SaveData): Promise<void> {
   const kv = tx.objectStore("kv");
   const history = tx.objectStore("history");
   const unlocks = tx.objectStore("unlocks");
-  await Promise.all([kv.clear(), history.clear(), unlocks.clear()]);
+  // Only the save's own keys: importing a save keeps this browser's daily run and leaderboard identity.
+  await Promise.all([kv.delete("activeRun"), kv.delete("stats"), kv.delete("settings"), history.clear(), unlocks.clear()]);
   await Promise.all([
     data.activeRun ? kv.put(data.activeRun, "activeRun") : Promise.resolve(),
     kv.put(data.stats, "stats"),
@@ -93,4 +96,26 @@ export async function replaceSave(db: SaveDb, data: SaveData): Promise<void> {
     ...data.unlocks.map((u) => unlocks.put(u)),
     tx.done,
   ]);
+}
+
+/** The daily run and leaderboard identity live outside SaveData, so save files never carry the player's token. */
+export async function loadDaily(db: SaveDb): Promise<{ daily: DailyRecord | null; player: PlayerIdentity | null }> {
+  const [daily, player] = await Promise.all([
+    db.get("kv", "daily") as Promise<DailyRecord | undefined>,
+    db.get("kv", "player") as Promise<PlayerIdentity | undefined>,
+  ]);
+  return { daily: daily ?? null, player: player ?? null };
+}
+
+export async function putDaily(db: SaveDb, daily: DailyRecord): Promise<void> {
+  await db.put("kv", daily, "daily");
+}
+
+export async function putPlayer(db: SaveDb, player: PlayerIdentity): Promise<void> {
+  await db.put("kv", player, "player");
+}
+
+/** Forgets the daily run and leaderboard identity (part of deleting all data). */
+export async function clearDaily(db: SaveDb): Promise<void> {
+  await Promise.all([db.delete("kv", "daily"), db.delete("kv", "player")]);
 }

@@ -333,6 +333,8 @@ export function ActionButton(props: {
 }) {
   return (
     <motion.button
+      // Never a form's submit button: Enter in a text field should submit, not hit this.
+      type="button"
       whileTap={props.disabled ? undefined : { scale: 0.95 }}
       onClick={props.onClick}
       disabled={props.disabled}

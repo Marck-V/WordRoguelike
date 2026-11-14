@@ -90,9 +90,10 @@ export function bossRule(id: BossId, mode: "board" | "deck"): { description: str
   return mode === "deck" && boss.deck ? boss.deck : boss;
 }
 
-export function bossForRound(seed: string, round: number): BossId {
-  const previous = round > 0 ? bossForRound(seed, round - 1) : null;
-  const options = BOSSES.filter((b) => b.id !== previous);
+/** `excluded` bosses never come up (the daily run leaves out rules the server can't check). */
+export function bossForRound(seed: string, round: number, excluded: readonly BossId[] = []): BossId {
+  const previous = round > 0 ? bossForRound(seed, round - 1, excluded) : null;
+  const options = BOSSES.filter((b) => b.id !== previous && !excluded.includes(b.id));
   return createRng(seed, "boss", round).pick(options).id;
 }
 

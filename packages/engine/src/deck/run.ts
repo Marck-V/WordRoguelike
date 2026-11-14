@@ -42,6 +42,8 @@ export interface DeckRunConfig {
   /** Points over the target per extra coin. */
   overkillPointsPerCoin: number;
   shop: DeckShopConfig;
+  /** Bosses this run never meets. */
+  excludedBosses?: BossId[];
 }
 
 export const DEFAULT_DECK_RUN: DeckRunConfig = {
@@ -109,7 +111,7 @@ type LevelInputs = Pick<DeckRunState, "seed" | "config" | "round" | "kindIndex" 
 
 function startLevel(run: LevelInputs): HandLevelState {
   const kind = deckLevelKind(run);
-  const boss = kind === "boss" ? bossForRound(run.seed, run.round) : null;
+  const boss = kind === "boss" ? bossForRound(run.seed, run.round, run.config.excludedBosses) : null;
   return createHandLevel({
     deck: run.deck,
     targetScore: deckTarget(run.config, run.round, kind, boss),

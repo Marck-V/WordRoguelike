@@ -11,7 +11,8 @@
     "board:report": "npm run report -w @wr/engine",
     "test": "vitest run",
     "typecheck": "tsc -p packages/engine && tsc -p packages/words && tsc -p apps/web",
-    "dev": "npm run dev -w @wr/web"
+    "dev": "npm run dev -w @wr/web",
+    "db:migrate": "npm run db:migrate -w @wr/web"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

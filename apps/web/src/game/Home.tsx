@@ -4,10 +4,11 @@ import { useRef, useState } from "react";
 import { getRelic, getStarterDeck, LEVEL_KINDS, STARTER_DECKS, type StarterDeckId } from "@wr/engine";
 import { favoriteRelic } from "@/persistence/stats";
 import { isDeckRun, type RunRecord } from "@/persistence/types";
+import { DailyCard, DailyLeaderboard, NamePrompt } from "./Daily";
 import { ActionButton } from "./LevelView";
 import { useGame } from "./store";
 
-type View = "menu" | "decks" | "stats" | "settings";
+type View = "menu" | "decks" | "stats" | "settings" | "leaderboard";
 
 export function Home() {
   const [view, setView] = useState<View>("menu");
@@ -17,6 +18,7 @@ export function Home() {
       {view === "decks" && <DeckPicker onBack={() => setView("menu")} />}
       {view === "stats" && <StatsView onBack={() => setView("menu")} />}
       {view === "settings" && <SettingsView onBack={() => setView("menu")} />}
+      {view === "leaderboard" && <LeaderboardView onBack={() => setView("menu")} />}
     </main>
   );
 }
@@ -33,6 +35,7 @@ function Menu({ onView }: { onView(view: View): void }) {
       </div>
 
       <div className="flex w-full max-w-xs flex-col gap-2">
+        <DailyCard onLeaderboard={() => onView("leaderboard")} />
         {active && (
           <button onClick={continueRun} className="rounded-xl bg-accent px-6 py-3 text-lg font-semibold text-white">
             Continue run
@@ -144,6 +147,28 @@ function Header({ title, onBack }: { title: string; onBack(): void }) {
         ← Back
       </button>
     </header>
+  );
+}
+
+function LeaderboardView({ onBack }: { onBack(): void }) {
+  const player = useGame((s) => s.player);
+  const [renaming, setRenaming] = useState(false);
+  return (
+    <>
+      <Header title="Daily leaderboard" onBack={onBack} />
+      {player &&
+        (renaming ? (
+          <NamePrompt rename onDone={() => setRenaming(false)} onCancel={() => setRenaming(false)} />
+        ) : (
+          <p className="-mt-3 text-sm text-muted">
+            Playing as <b className="text-text">{player.name}</b> ·{" "}
+            <button onClick={() => setRenaming(true)} className="underline-offset-2 hover:underline">
+              change name
+            </button>
+          </p>
+        ))}
+      <DailyLeaderboard />
+    </>
   );
 }
 
