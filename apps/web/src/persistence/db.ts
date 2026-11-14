@@ -4,6 +4,7 @@ import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 import {
   DEFAULT_SETTINGS,
   EMPTY_STATS,
+  isDeckRun,
   type ActiveRunRecord,
   type DailyRecord,
   type PlayerIdentity,
@@ -45,8 +46,11 @@ export async function loadSave(db: SaveDb): Promise<SaveData> {
     tx.objectStore("unlocks").getAll(),
   ]);
   await tx.done;
+  // Board mode was removed; a board run saved before then can't be continued.
+  const keep = activeRun && isDeckRun(activeRun.run) ? activeRun : null;
+  if (activeRun && !keep) await db.delete("kv", "activeRun");
   return {
-    activeRun: activeRun ?? null,
+    activeRun: keep,
     stats: { ...EMPTY_STATS, ...stats },
     settings: { ...DEFAULT_SETTINGS, ...settings },
     history,

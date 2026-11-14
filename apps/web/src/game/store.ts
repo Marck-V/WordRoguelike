@@ -5,14 +5,12 @@ import {
   createDailyRun,
   createDeckRun,
   createDictionary,
-  createRun,
   deckRunReducer,
   parseWordList,
   RULES_VERSION,
-  runReducer,
   type DeckRunAction,
-  type RunAction,
-  type RunContext,
+  type DeckRunContext,
+  type DeckRunState,
   type StarterDeckId,
   type TargetEntry,
 } from "@wr/engine";
@@ -34,8 +32,6 @@ import { buildSaveFile, parseSaveFile, type ParseResult, type SaveFile } from "@
 import { applyRunToStats, newUnlocks, recordFromRun } from "@/persistence/stats";
 import {
   EMPTY_SAVE,
-  isDeckRun,
-  type AnyRun,
   type DailyRecord,
   type DailySubmission,
   type PlayerIdentity,
@@ -47,10 +43,8 @@ import * as api from "./api";
 interface GameStore {
   status: "idle" | "loading" | "ready" | "error";
   error: string | null;
-  ctx: RunContext | null;
-  run: AnyRun | null;
-  /** Display order of board tile ids; shuffling only changes the view. Empty for deck runs. */
-  order: number[];
+  ctx: DeckRunContext | null;
+  run: DeckRunState | null;
   /** When the current level began (ms since epoch), for timed boss levels. */
   levelStartedAt: number;
   runStartedAt: number;
@@ -59,16 +53,11 @@ interface GameStore {
   /** In-memory copy of what's stored. */
   save: SaveData;
   load(): Promise<void>;
-  /** With a starter deck, starts a deck-mode run; without, the original board mode. */
-  startRun(starterDeck?: StarterDeckId): void;
+  startRun(starterDeck: StarterDeckId): void;
   continueRun(): void;
   /** Back to the home screen; an unfinished run stays saved. */
   goHome(): void;
-  /** Board-mode actions. */
-  act(action: RunAction): void;
-  /** Deck-mode actions. */
   actDeck(action: DeckRunAction): void;
-  shuffle(): void;
   updateSettings(patch: Partial<Settings>): void;
   exportSave(): SaveFile;
   importSave(text: string): Promise<ParseResult>;
@@ -104,15 +93,14 @@ const toSubmission = (r: api.DailyResult, rank: number | null, rankedCount: numb
 });
 
 const randomSeed = () => crypto.getRandomValues(new Uint32Array(1))[0]!.toString(36);
-const tileOrder = (run: AnyRun) => (isDeckRun(run) ? [] : run.level.board.tiles.map((t) => t.id));
-const isOver = (run: AnyRun) => run.phase === "won" || run.phase === "lost";
+const isOver = (run: DeckRunState) => run.phase === "won" || run.phase === "lost";
 
 /** Storage failures shouldn't stop the game; the run just won't survive a reload. */
 const persist = (task: Promise<unknown> | null) => void task?.catch((e) => console.warn("Save failed:", e));
 
 export const useGame = create<GameStore>((set, get) => {
   /** Records `run` in history and stats, and clears the active run. */
-  function recordEnd(run: AnyRun, abandoned: boolean) {
+  function recordEnd(run: DeckRunState, abandoned: boolean) {
     const { db, save, runStartedAt, ctx } = get();
     const record = recordFromRun(run, {
       startedAt: runStartedAt,
@@ -125,7 +113,7 @@ export const useGame = create<GameStore>((set, get) => {
     persist(db && finishRun(db, record, stats));
   }
 
-  function saveActive(run: AnyRun) {
+  function saveActive(run: DeckRunState) {
     const { db, save, runStartedAt, levelStartedAt, ctx } = get();
     const activeRun = {
       run,
@@ -138,12 +126,11 @@ export const useGame = create<GameStore>((set, get) => {
   }
 
   /** Stores the next run state, then saves it, or records it if the run just ended. */
-  function commit(run: AnyRun, next: AnyRun, newBoard: boolean) {
+  function commit(run: DeckRunState, next: DeckRunState) {
     const { db, save } = get();
     set({
       run: next,
-      ...(newBoard && { order: tileOrder(next) }),
-      // A board reroll keeps the clock running; only a new level restarts it.
+      // A new level restarts the clock for timed bosses.
       ...(next.level !== run.level && next.phase === "level" && run.phase === "shop" && { levelStartedAt: Date.now() }),
     });
 
@@ -162,7 +149,6 @@ export const useGame = create<GameStore>((set, get) => {
     error: null,
     ctx: null,
     run: null,
-    order: [],
     levelStartedAt: 0,
     runStartedAt: 0,
     db: null,
@@ -216,9 +202,9 @@ export const useGame = create<GameStore>((set, get) => {
       }
       // ?seed=abc replays a specific run, for testing and bug reports.
       const seed = new URLSearchParams(window.location.search).get("seed") ?? randomSeed();
-      const run = starterDeck ? createDeckRun(ctx, seed, starterDeck) : createRun(ctx, seed);
+      const run = createDeckRun(ctx, seed, starterDeck);
       const now = Date.now();
-      set({ run, order: tileOrder(run), levelStartedAt: now, runStartedAt: now, playingDaily: false });
+      set({ run, levelStartedAt: now, runStartedAt: now, playingDaily: false });
       saveActive(run);
     },
 
@@ -228,26 +214,18 @@ export const useGame = create<GameStore>((set, get) => {
       set({
         playingDaily: false,
         run: active.run,
-        order: tileOrder(active.run),
         runStartedAt: active.startedAt,
         levelStartedAt: Date.now() - active.levelElapsedMs,
       });
     },
 
     goHome() {
-      set({ run: null, order: [], playingDaily: false });
-    },
-
-    act(action) {
-      const { run, ctx } = get();
-      if (!run || !ctx || isDeckRun(run)) return;
-      const next = runReducer(run, action, ctx);
-      if (next !== run) commit(run, next, next.level.board !== run.level.board);
+      set({ run: null, playingDaily: false });
     },
 
     actDeck(action) {
       const { run, ctx, playingDaily, daily, db } = get();
-      if (!run || !ctx || !isDeckRun(run)) return;
+      if (!run || !ctx) return;
       if (playingDaily && daily) {
         const next = deckRunReducer(run, action, ctx);
         if (next === run) return;
@@ -259,18 +237,10 @@ export const useGame = create<GameStore>((set, get) => {
         return;
       }
       const next = deckRunReducer(run, action, ctx);
-      if (next !== run) commit(run, next, false);
+      if (next !== run) commit(run, next);
     },
 
 
-    shuffle() {
-      const order = get().order.slice();
-      for (let i = order.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [order[i], order[j]] = [order[j]!, order[i]!];
-      }
-      set({ order });
-    },
 
     updateSettings(patch) {
       const { db, save } = get();
@@ -288,14 +258,14 @@ export const useGame = create<GameStore>((set, get) => {
       if (!result.ok) return result;
       const { db } = get();
       if (db) await replaceSave(db, result.data);
-      set({ save: result.data, run: null, order: [] });
+      set({ save: result.data, run: null });
       return result;
     },
 
     async deleteAllData() {
       const { db } = get();
       if (db) await Promise.all([replaceSave(db, EMPTY_SAVE), clearDaily(db)]);
-      set({ save: EMPTY_SAVE, run: null, order: [], player: null, daily: null, playingDaily: false });
+      set({ save: EMPTY_SAVE, run: null, player: null, daily: null, playingDaily: false });
     },
 
     async registerPlayer(name) {
@@ -348,7 +318,7 @@ export const useGame = create<GameStore>((set, get) => {
           const status = await api.dailyStatus(player).catch(() => null);
           record = { ...record, submitted: toSubmission(res.result, status?.rank ?? null, status?.rankedCount ?? 0) };
         }
-        set({ daily: record, run: record.run, order: [], playingDaily: true });
+        set({ daily: record, run: record.run, playingDaily: true });
         persist(db && putDaily(db, record));
         if (isOver(record.run)) void get().submitDaily();
       } catch (e) {

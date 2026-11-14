@@ -5,7 +5,6 @@
   "type": "module",
   "main": "src/index.ts",
   "scripts": {
-    "report": "tsx scripts/board-report.ts",
     "hand:sim": "tsx scripts/hand-sim.ts",
     "thin:sim": "tsx scripts/thin-sim.ts"
   }

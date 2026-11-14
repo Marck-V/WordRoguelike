@@ -64,14 +64,14 @@ function isActiveRun(v: unknown): v is ActiveRunRecord {
   if (!Array.isArray(run.relics) || !Array.isArray(run.consumables) || !Array.isArray(run.history)) return false;
   const level = run.level;
   if (!isObject(level)) return false;
-  if (run.mode === "deck") {
-    if (!Array.isArray(run.deck) || !run.deck.every(isTile) || !isString(run.starterDeck)) return false;
-    if (!isObject(level.tiles) || !Object.values(level.tiles).every(isTile)) return false;
-    return isIdList(level.hand) && isIdList(level.drawPile) && isIdList(level.selected);
-  }
-  if (!isObject(level.board) || !Array.isArray(level.board.tiles)) return false;
-  return level.board.tiles.every(isTile);
+  if (run.mode !== "deck") return false;
+  if (!Array.isArray(run.deck) || !run.deck.every(isTile) || !isString(run.starterDeck)) return false;
+  if (!isObject(level.tiles) || !Object.values(level.tiles).every(isTile)) return false;
+  return isIdList(level.hand) && isIdList(level.drawPile) && isIdList(level.selected);
 }
+
+/** A run in progress from the removed board mode. */
+const isBoardRun = (v: unknown) => isObject(v) && isObject(v.run) && v.run.mode !== "deck" && isObject(v.run.level) && "board" in v.run.level;
 
 export function parseSaveFile(text: string): ParseResult {
   let raw: unknown;
@@ -94,6 +94,7 @@ export function parseSaveFile(text: string): ParseResult {
   let activeRun: ActiveRunRecord | null = null;
   if (raw.activeRun != null) {
     if (isActiveRun(raw.activeRun)) activeRun = raw.activeRun;
+    else if (isBoardRun(raw.activeRun)) warnings.push("The run in progress was a board-mode run, which the game no longer has, so it was skipped.");
     else warnings.push("The run in progress couldn't be read, so it was skipped.");
   }
 

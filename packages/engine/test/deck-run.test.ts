@@ -128,10 +128,9 @@ describe("deck run", () => {
 });
 
 describe("deck shop", () => {
-  it("offers 2 deck-mode relics, 3 tiles, a pack and a consumable", () => {
+  it("offers 2 relics, 3 tiles, a pack and a consumable", () => {
     const offers = inShop("shop").shop!.offers;
     expect(offers.map((o) => o!.kind).sort()).toEqual(["consumable", "pack", "relic", "relic", "tile", "tile", "tile"]);
-    for (const o of offers) if (o!.kind === "relic") expect(getRelic(o!.id).modes ?? ["deck"]).toContain("deck");
     const texts = offers.filter((o) => o!.kind === "tile").map((o) => o!.kind === "tile" && o!.text);
     expect(new Set(texts).size).toBe(3);
   });

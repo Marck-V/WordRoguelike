@@ -18,6 +18,12 @@ import { availableParallelism } from "node:os";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import {
   DEFAULT_DECK_RUN,
+  deckRemoveCost,
+  deckSellPrice,
+  getRelic,
+  LANDLORD_BASE_DECK,
+  LEVEL_KINDS,
+  removeBlocked,
   createDeckRun,
   createHandLevel,
   createRng,
@@ -150,6 +156,8 @@ function runCurve() {
 
 const LAST_ROUND = DEFAULT_DECK_RUN.rounds;
 
+const COIN_RELICS = new Set(["piggy-bank", "landlord", "scrap-dealer", "insurance-policy", "gold-standard", "loan-shark", "thrift"]);
+
 interface Policy {
   name: string;
   floor: number;
@@ -159,6 +167,11 @@ interface Policy {
   price?: (paidSoFar: number) => number;
   /** A pack can be traded for a cut when none of its tiles is worth taking. */
   packCut?: boolean;
+  /**
+   * Cut with the game's own shop action, at the game's prices (which rise with
+   * every cut this run). The bot only cuts tiles well below its deck's median.
+   */
+  game?: boolean;
 }
 
 interface Tally {
@@ -166,6 +179,10 @@ interface Tally {
   paid: number;
   spend: number;
   stuck: boolean;
+  /** Every relic bought this run, in order. */
+  relicsBought: string[];
+  /** Coins relics paid out: level rewards, shop arrival, buying (Loan Shark) and cut refunds. Loan Shark's costs count against it. */
+  relicCoins: number;
 }
 
 interface Outcome {
@@ -186,24 +203,139 @@ const without = (run: DeckRunState, cut: ReadonlySet<number>): DeckRunState => (
 
 const medianOf = (values: Iterable<number>) => median([...values]);
 
-/** Buys relics, priciest first (price is a fair proxy for strength). */
-function buyRelics(run: DeckRunState): DeckRunState {
+/** Levels still to play after this shop, counting the next one. */
+const levelsLeft = (run: DeckRunState) =>
+  run.config.rounds * LEVEL_KINDS.length - (run.round * LEVEL_KINDS.length + run.kindIndex + 1);
+
+/** Scoring relics are priced to be worth a bit more than they cost. */
+const SCORING_RELIC_WORTH = 1.5;
+/** Tiles a shop visit adds when the bot is growing its deck for Landlord (single tiles plus a pack). */
+const GROWTH_PER_SHOP = 1.5;
+/** Roughly how many shop visits pass between offers of one particular upgrade (glass or gold). */
+const BUILD_TILE_EVERY = 4;
+
+/**
+ * Tiles the bot takes even when they're below its deck's median, because a
+ * held relic pays for them: any tile with Landlord (rent per tile), glass with
+ * Insurance Policy, gold with Gold Standard.
+ */
+function relicWantsTile(run: DeckRunState, tile: Tile): boolean {
+  if (run.relics.includes("landlord")) return true;
+  if (tile.mod === "glass" && run.relics.includes("insurance-policy")) return true;
+  if (tile.mod === "gold" && run.relics.includes("gold-standard")) return true;
+  return false;
+}
+
+/**
+ * What a relic is worth to the bot, in coins, over the rest of the run. Scoring
+ * relics are taken at a markup on their price (price is a fair proxy for
+ * strength); coin relics at the coins they should earn from here on.
+ */
+function relicWorth(run: DeckRunState, id: string, policy: Policy): number {
+  const relic = getRelic(id);
+  const left = levelsLeft(run);
+  const count = (mod: Tile["mod"]) => run.deck.filter((t) => t.mod === mod).length;
+  // Roughly the share of the deck a level's plays get through.
+  const usedPerLevel = Math.min(1, 14 / Math.max(1, run.deck.length));
+  switch (id) {
+    case "piggy-bank":
+      // Interest on whatever the bot tends to carry into each later shop.
+      return (left - 1) * Math.min(5, Math.floor(Math.max(0, run.currency - relic.price) / 5) + 1);
+    case "landlord": {
+      // Holding it, the bot grows the deck (about GROWTH_PER_SHOP tiles a shop) and stops cutting; rent follows.
+      let rent = 0;
+      for (let k = 0; k < left; k++) {
+        rent += Math.floor(Math.max(0, run.deck.length + GROWTH_PER_SHOP * k - LANDLORD_BASE_DECK) / 4);
+      }
+      return rent;
+    }
+    case "scrap-dealer": {
+      // Only pays when the bot cuts upgraded tiles, which it seldom wants to.
+      const upgraded = run.deck.filter((t) => t.mod && t.mod !== "cursed").length;
+      return policy.game ? Math.min(upgraded, 2) * 2 : 0;
+    }
+    case "insurance-policy": {
+      // Each glass tile played breaks half the time. Holding it, the bot buys the glass tiles it's offered
+      // (about one every BUILD_TILE_EVERY shops), so count those too, at half weight since they arrive later.
+      const glass = count("glass") + left / BUILD_TILE_EVERY / 2;
+      return glass * usedPerLevel * 0.5 * 3 * left;
+    }
+    case "gold-standard": {
+      // A coin per gold tile played, minus the points gold stops doubling (counted as coins at a rough rate).
+      // Holding it, the bot also buys the gold tiles it's offered.
+      const gold = count("gold") + left / BUILD_TILE_EVERY / 2;
+      return gold * usedPerLevel * left - count("gold") * 2;
+    }
+    case "loan-shark":
+      // 12 now, then 3 a level; the bot pays 6 to drop it once that's cheaper than keeping it.
+      return 12 - Math.min(3 * left, 3 * 2 + 6);
+    default:
+      return relic.price * SCORING_RELIC_WORTH;
+  }
+}
+
+/** Buys the relics worth most over their price, while any is worth more than it costs. */
+function buyRelics(run: DeckRunState, policy: Policy, tally: Tally): DeckRunState {
   for (;;) {
     const shop = run.shop!;
     if (run.relics.length >= run.config.shop.relicSlots) return run;
     let pick = -1;
+    let bestGain = 0;
     shop.offers.forEach((o, i) => {
-      if (o?.kind === "relic" && o.price <= run.currency && (pick < 0 || o.price > shop.offers[pick]!.price)) pick = i;
+      if (o?.kind !== "relic" || o.price > run.currency) return;
+      const gain = relicWorth(run, o.id, policy) - o.price;
+      if (gain > bestGain || (gain === bestGain && pick >= 0 && o.price > (shop.offers[pick] as { price: number }).price)) {
+        pick = i;
+        bestGain = gain;
+      }
     });
     if (pick < 0) return run;
+    const id = (shop.offers[pick] as { id: string }).id;
     const next = act(run, { type: "buy", index: pick });
     if (next === run) return run;
+    tally.relicsBought.push(id);
+    tally.relicCoins += next.currency - (run.currency - shop.offers[pick]!.price);
     run = next;
   }
 }
 
+/** Pays to get rid of Loan Shark once its remaining cost is more than the fee. */
+function payOffLoans(run: DeckRunState, tally: Tally): DeckRunState {
+  const index = run.relics.indexOf("loan-shark");
+  if (index < 0 || 3 * levelsLeft(run) <= -deckSellPrice("loan-shark")) return run;
+  const next = act(run, { type: "sell-relic", index });
+  if (next !== run) tally.relicCoins += deckSellPrice("loan-shark");
+  return next;
+}
+
+/** A tile counts as dead weight below this share of the deck's median usefulness. */
+const GAME_CUT_BELOW = 0.5;
+
+/** Cuts dead-weight tiles with the shop's own action, while the price is affordable. */
+function applyGameCuts(run: DeckRunState, tally: Tally, rng: ReturnType<typeof createRng>): DeckRunState {
+  // Landlord pays rent per tile, so the bot keeps every one.
+  if (removeBlocked(run) || run.relics.includes("landlord")) return run;
+  const u = tileUsefulness(run.deck, dict, { handSize: run.config.level.handSize, samples: SAMPLES, rng });
+  const bar = medianOf(run.deck.map((t) => u.get(t.id) ?? 0)) * GAME_CUT_BELOW;
+  const worst = run.deck.filter((t) => (u.get(t.id) ?? 0) < bar).sort((a, b) => (u.get(a.id) ?? 0) - (u.get(b.id) ?? 0));
+  for (const tile of worst) {
+    if (removeBlocked(run)) break;
+    const cost = deckRemoveCost(run);
+    const next = act(run, { type: "remove-tile", tileId: tile.id });
+    if (next === run) break;
+    tally.removals += 1;
+    tally.paid += 1;
+    tally.spend += cost;
+    // Scrap Dealer's refund comes back in the same step.
+    tally.relicCoins += next.currency - (run.currency - cost);
+    run = next;
+  }
+  return run;
+}
+
 /** Applies the policy's cuts for this shop visit. Returns the run with tiles removed and coins spent. */
 function applyCuts(run: DeckRunState, policy: Policy, tally: Tally, rng: ReturnType<typeof createRng>): DeckRunState {
+  if (policy.game) return applyGameCuts(run, tally, rng);
   const room = run.deck.length - policy.floor;
   if (room <= 0) return run;
   let k = Math.min(policy.free?.(run) ?? 0, room);
@@ -238,7 +370,11 @@ function buyTiles(run: DeckRunState, policy: Policy, tally: Tally, rng: ReturnTy
   if (candidates.length > 0) {
     const u = tileUsefulness([...run.deck, ...candidates.map((c) => c.tile)], dict, { handSize, samples: SAMPLES, rng });
     const bar = medianOf(run.deck.map((t) => u.get(t.id) ?? 0));
-    const ranked = candidates.filter((c) => (u.get(c.tile.id) ?? 0) > bar).sort((a, b) => (u.get(b.tile.id) ?? 0) - (u.get(a.tile.id) ?? 0));
+    // Tiles a held relic pays for come first, then the rest by usefulness.
+    const score = (c: (typeof candidates)[number]) => (relicWantsTile(run, c.tile) ? 1e6 : 0) + (u.get(c.tile.id) ?? 0);
+    const ranked = candidates
+      .filter((c) => (u.get(c.tile.id) ?? 0) > bar || relicWantsTile(run, c.tile))
+      .sort((a, b) => score(b) - score(a));
     for (const c of ranked) {
       if (c.price > run.currency) continue;
       run = act(run, { type: "buy", index: c.index });
@@ -254,6 +390,11 @@ function buyTiles(run: DeckRunState, policy: Policy, tally: Tally, rng: ReturnTy
   const options = pack.map((spec, j) => ({ j, tile: { id: -1 - j, ...spec } as Tile }));
   const u = tileUsefulness([...run.deck, ...options.map((o) => o.tile)], dict, { handSize, samples: SAMPLES, rng });
   const bar = medianOf(run.deck.map((t) => u.get(t.id) ?? 0));
+  const wanted = options.filter((o) => relicWantsTile(run, o.tile));
+  if (wanted.length > 0) {
+    const pick = wanted.reduce((a, b) => ((u.get(b.tile.id) ?? 0) > (u.get(a.tile.id) ?? 0) ? b : a));
+    return act(run, { type: "pick-pack-tile", index: pick.j });
+  }
   const best = options.reduce((a, b) => ((u.get(b.tile.id) ?? 0) > (u.get(a.tile.id) ?? 0) ? b : a));
   if ((u.get(best.tile.id) ?? 0) > bar) return act(run, { type: "pick-pack-tile", index: best.j });
 
@@ -271,7 +412,7 @@ function simulateRun(policy: Policy, i: number): Outcome {
   const starter = STARTER_DECKS[i % STARTER_DECKS.length]!;
   let run = createDeckRun(ctx, `thin-${i}`, starter.id);
   const rng = createRng("thin-run", policy.name, i);
-  const tally: Tally = { removals: 0, paid: 0, spend: 0, stuck: false };
+  const tally: Tally = { removals: 0, paid: 0, spend: 0, stuck: false, relicsBought: [], relicCoins: 0 };
 
   for (let guard = 0; guard < 300 && run.phase !== "won" && run.phase !== "lost"; guard++) {
     if (run.phase === "level") {
@@ -285,13 +426,16 @@ function simulateRun(policy: Policy, i: number): Outcome {
       run = act(run, { type: "continue" });
     } else {
       // Shop: relics first, then cuts, then tiles with whatever coins remain.
-      run = buyRelics(run);
+      tally.relicCoins += run.shop?.arrivalCoins ?? 0;
+      run = payOffLoans(run, tally);
+      run = buyRelics(run, policy, tally);
       run = applyCuts(run, policy, tally, rng);
       run = buyTiles(run, policy, tally, rng);
       run = act(run, { type: "leave-shop" });
     }
   }
 
+  tally.relicCoins += run.history.reduce((sum, r) => sum + (r.reward?.relics ?? 0), 0);
   return {
     levelsCleared: run.history.filter((r) => r.reward).length,
     roundReached: run.round + 1,
@@ -311,6 +455,7 @@ function buildPolicies(floor: number): Policy[] {
     { name: "shop, 8c each", floor, price: () => 8 },
     { name: "shop, 6c then +4 per cut", floor, price: (n) => 6 + 4 * n },
     { name: `shop, 4c each, floor 32`, floor: 32, price: () => 4 },
+    { name: "game rules (4c, +4 per cut)", floor, game: true },
   ];
 }
 
@@ -395,7 +540,9 @@ async function runPolicies() {
 
   console.log(
     `PART 2: full runs. ${runs} runs per rule (starter decks rotate, same seeds for every rule), floor ${floor} tiles unless stated.\n` +
-      `The bot buys relics first, then cuts (if the rule allows), then tiles that beat its median tile. It never rerolls or uses consumables.\n`,
+      `The bot pays off Loan Shark when keeping it costs more, buys the relics worth most over their price (coin relics by the\n` +
+      `coins they should earn), then cuts (if the rule allows), then buys tiles that beat its median tile. It never rerolls or\n` +
+      `uses consumables. "game rules" cuts with the shop's own action and prices, only tiles under half the deck's median usefulness.\n`,
   );
 
   const start = performance.now();
@@ -429,6 +576,39 @@ async function runPolicies() {
     ]);
   }
   table(rows);
+
+  // Which relics the bot takes under the game's own rules, and what the coin relics pay.
+  const game = policies.find((p) => p.game);
+  if (game) {
+    const o = results.get(game.name)!;
+    const bought = new Map<string, number>();
+    for (const x of o) for (const id of new Set(x.tally.relicsBought)) bought.set(id, (bought.get(id) ?? 0) + 1);
+    console.log(`\nRelics bought under "${game.name}" (share of runs):`);
+    console.log(
+      [...bought]
+        .sort((a, b) => b[1] - a[1])
+        .map(([id, n]) => `${getRelic(id).name} ${pct(n / o.length)}`)
+        .join(" · "),
+    );
+    const withCoin = o.filter((x) => x.tally.relicsBought.some((id) => COIN_RELICS.has(id)));
+    console.log(
+      `Runs with a coin relic: ${pct(withCoin.length / o.length)}, earning ${fmt(mean(withCoin.map((x) => x.tally.relicCoins)), 1)} coins from relics per run.`,
+    );
+    // Per relic: runs that bought it, and what all relics paid in those runs.
+    const rows: (string | number)[][] = [["coin relic", "bought in", "relic coins/run", "levels cleared"]];
+    for (const id of COIN_RELICS) {
+      const holders = o.filter((x) => x.tally.relicsBought.includes(id));
+      if (holders.length === 0) continue;
+      rows.push([
+        getRelic(id).name,
+        pct(holders.length / o.length),
+        fmt(mean(holders.map((x) => x.tally.relicCoins)), 1),
+        fmt(mean(holders.map((x) => x.levelsCleared)), 2),
+      ]);
+    }
+    table(rows);
+    console.log("(Longer runs visit more shops and so buy more relics, so holders clear more levels whether or not the relic helped.)");
+  }
 
   console.log("\nWhere runs end without thinning (share of runs by the round they reached):");
   const hist = new Map<number, number>();

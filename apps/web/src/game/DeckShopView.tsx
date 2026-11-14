@@ -4,7 +4,6 @@ import { useState } from "react";
 import { motion } from "motion/react";
 import {
   bossForRound,
-  bossRule,
   DECK_CONSUMABLES,
   deckRemoveCost,
   deckSellPrice,
@@ -24,7 +23,7 @@ import {
   type TileSpec,
 } from "@wr/engine";
 import { ConsumableBar, RARITY_STYLE, RelicBar } from "./Inventory";
-import { ActionButton, MOD_STYLE, TileText } from "./LevelView";
+import { ActionButton, MOD_STYLE, TileText } from "./shared";
 
 const NO_TRIGGERS = new Set<string>();
 
@@ -44,7 +43,7 @@ function TileFace({ spec, size = "md" }: { spec: TileSpec; size?: "sm" | "md" })
         size === "md" ? "h-14 min-w-16 px-3 text-lg" : "h-10 min-w-12 px-2 text-sm"
       } ${spec.mod ? MOD_STYLE[spec.mod] : "border-tile-border bg-tile"}`}
     >
-      <TileText tile={tile} wholeWild />
+      <TileText tile={tile} />
       <span className="absolute bottom-0 right-1 text-[10px] font-medium text-muted">{tileSpecPoints(spec)}</span>
     </span>
   );
@@ -193,7 +192,7 @@ export function DeckShopView({ run, act }: { run: DeckRunState; act(action: Deck
 
       {nextBoss && (
         <div className="rounded-xl border-2 border-bad/50 bg-bad/10 px-4 py-3 text-sm">
-          <span className="font-bold text-bad">Up next — Boss: {getBoss(nextBoss).name}.</span> {bossRule(nextBoss, "deck").description}
+          <span className="font-bold text-bad">Up next — Boss: {getBoss(nextBoss).name}.</span> {getBoss(nextBoss).description}
         </div>
       )}
 
@@ -322,7 +321,7 @@ function DeckList({ run, cutting, onCut }: { run: DeckRunState; cutting: boolean
               tile.mod ? MOD_STYLE[tile.mod] : "border-tile-border bg-tile"
             } ${tile.id === picked ? "ring-2 ring-bad" : "enabled:hover:border-bad"}`}
           >
-            <TileText tile={tile} wholeWild />
+            <TileText tile={tile} />
             <span className="absolute bottom-0 right-0.5 text-[9px] font-medium text-muted">{tilePoints(tile)}</span>
           </button>
         ))}

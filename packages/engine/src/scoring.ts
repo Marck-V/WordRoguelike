@@ -6,7 +6,7 @@ import { getRelic, type WordContext } from "./relics";
 
 export type ScoreStepKind = "base" | "baseTimes" | "bonus" | "mult" | "multTimes" | "multCap";
 
-/** One line of a score breakdown. `source` is "tiles", "gold", "glass", "cursed", "hidden", "boss" or a relic id. */
+/** One line of a score breakdown. `source` is "tiles", "gold", "glass", "cursed", "boss" or a relic id. */
 export interface ScoreStep {
   source: string;
   kind: ScoreStepKind;
@@ -77,10 +77,9 @@ export function finishScore(
       steps.push({ source: id, kind: "multTimes", value: effect.multTimes });
     }
   }
-  const cap = ctx.mode === "deck" ? BOSS_PARAMS.deckMultCap : BOSS_PARAMS.multCap;
-  if (boss === "mult-cap" && mult > cap) {
-    mult = cap;
-    steps.push({ source: "boss", kind: "multCap", value: cap });
+  if (boss === "mult-cap" && mult > BOSS_PARAMS.multCap) {
+    mult = BOSS_PARAMS.multCap;
+    steps.push({ source: "boss", kind: "multCap", value: BOSS_PARAMS.multCap });
   }
 
   return {

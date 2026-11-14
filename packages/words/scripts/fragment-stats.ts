@@ -6,7 +6,7 @@
 // likelihood is the product of its fragments' probabilities, and each word
 // spreads one unit of credit over its splits by likelihood. Credit then
 // concentrates on chunks that recur naturally across many words.
-import { DEFAULT_BOARD_CONFIG, legalSplits } from "@wr/engine";
+import { FRAGMENT_RULES, legalSplits } from "@wr/engine";
 
 export interface FragmentStat {
   /** Expected number of common words using this fragment, plus a bonus if it is a word itself. */
@@ -18,7 +18,7 @@ const EM_ITERATIONS = 6;
 const WHOLE_WORD_BONUS = 5;
 
 export function computeFragmentStats(common: readonly string[]): Map<string, FragmentStat> {
-  const { minFragmentLength: min, maxFragmentLength: max, maxTilesPerWord } = DEFAULT_BOARD_CONFIG;
+  const { minFragmentLength: min, maxFragmentLength: max, maxTilesPerWord } = FRAGMENT_RULES;
   const commonSet = new Set(common);
 
   const wordSplits: string[][][] = [];

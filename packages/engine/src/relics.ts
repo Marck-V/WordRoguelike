@@ -1,26 +1,19 @@
 // Relics are passive effects defined as data plus optional hooks. Adding a
 // relic means adding an entry here; the engine only calls the hooks.
-import type { Tile } from "./board/types";
+import type { Tile } from "./types";
 
 export type Rarity = "common" | "uncommon" | "rare";
 
-/** "board" is the original fixed-board level; "deck" draws hands from the player's deck. */
-export type GameMode = "board" | "deck";
-
 export interface WordContext {
-  mode: GameMode;
   word: string;
   tileIds: readonly number[];
   /** Looked up by tile id. */
   tiles: Readonly<Record<number, Tile>>;
-  isTarget: boolean;
-  /** Distinct hidden targets whose tiles appear in this word (board mode only). */
-  targetsTouched: number;
   /** Words already scored this level, before this one. */
   wordsScored: number;
   /** Plays left, counting this one. */
   playsLeft: number;
-  /** Discards used so far this level (deck mode). */
+  /** Discards used so far this level. */
   discardsUsed: number;
   /** This relic's per-level memory (starts at 0). */
   memory: number;
@@ -40,12 +33,12 @@ export interface WordEffect {
 }
 
 export interface LevelContext {
-  submissionsLeft: number;
-  /** Tiles in the deck (deck mode). */
+  playsLeft: number;
+  /** Tiles in the deck. */
   deckSize?: number;
 }
 
-/** A word that was just played in deck mode, after scoring. */
+/** A word that was just played, after scoring. */
 export interface PlayContext {
   tileIds: readonly number[];
   tiles: Readonly<Record<number, Tile>>;
@@ -59,15 +52,12 @@ export interface RelicDef {
   description: string;
   rarity: Rarity;
   price: number;
-  /** Modes the relic is offered in; both when omitted. */
-  modes?: readonly GameMode[];
-  /** `submissions` means extra plays in deck mode. */
-  onLevelStart?(): { submissions?: number; discards?: number; handSize?: number };
+  onLevelStart?(): { plays?: number; discards?: number; handSize?: number };
   onWordScored?(ctx: WordContext): WordEffect | null;
   /** Coins can be negative (a running cost). The level's total reward never drops below 0. */
   onLevelEnd?(ctx: LevelContext): { coins?: number };
 
-  // Deck-mode economy hooks.
+  // Economy hooks.
   /** Coins earned during a level, paid with the level's reward. */
   onWordPlayed?(ctx: PlayContext): { coins?: number };
   /** Runs on arrival at the shop, after the level's reward is paid. */
@@ -133,24 +123,6 @@ export const RELICS: readonly RelicDef[] = [
     onWordScored: ({ tileIds }) => (tileIds.length === 4 ? { mult: 2 } : null),
   },
   {
-    id: "treasure-hunter",
-    name: "Treasure Hunter",
-    description: "Hidden words get +1 mult.",
-    rarity: "common",
-    price: 5,
-    modes: ["board"],
-    onWordScored: ({ isTarget }) => (isTarget ? { mult: 1 } : null),
-  },
-  {
-    id: "crossroads",
-    name: "Crossroads",
-    description: "Words using tiles from two or more hidden words get +2 mult.",
-    rarity: "rare",
-    price: 8,
-    modes: ["board"],
-    onWordScored: ({ targetsTouched }) => (targetsTouched >= 2 ? { mult: 2 } : null),
-  },
-  {
     id: "doubles",
     name: "Doubles",
     description: "Words with a double letter get +3 bonus points.",
@@ -183,7 +155,7 @@ export const RELICS: readonly RelicDef[] = [
     description: "+1 submission every level.",
     rarity: "rare",
     price: 9,
-    onLevelStart: () => ({ submissions: 1 }),
+    onLevelStart: () => ({ plays: 1 }),
   },
   {
     id: "thrift",
@@ -191,7 +163,7 @@ export const RELICS: readonly RelicDef[] = [
     description: "+1 coin per unused submission when a level ends.",
     rarity: "common",
     price: 4,
-    onLevelEnd: ({ submissionsLeft }) => ({ coins: submissionsLeft }),
+    onLevelEnd: ({ playsLeft }) => ({ coins: playsLeft }),
   },
   {
     id: "hoarder",
@@ -199,7 +171,6 @@ export const RELICS: readonly RelicDef[] = [
     description: "+1 hand size.",
     rarity: "rare",
     price: 8,
-    modes: ["deck"],
     onLevelStart: () => ({ handSize: 1 }),
   },
   {
@@ -208,7 +179,6 @@ export const RELICS: readonly RelicDef[] = [
     description: "+1 discard every level.",
     rarity: "uncommon",
     price: 6,
-    modes: ["deck"],
     onLevelStart: () => ({ discards: 1 }),
   },
   {
@@ -225,7 +195,6 @@ export const RELICS: readonly RelicDef[] = [
     description: "+3 mult while you haven't discarded this level.",
     rarity: "common",
     price: 5,
-    modes: ["deck"],
     onWordScored: ({ discardsUsed }) => (discardsUsed === 0 ? { mult: 3 } : null),
   },
   {
@@ -246,7 +215,6 @@ export const RELICS: readonly RelicDef[] = [
     description: "On reaching the shop, +1 coin for every 5 coins you hold (up to +5).",
     rarity: "common",
     price: 4,
-    modes: ["deck"],
     onShopEnter: ({ currency }) => ({ coins: Math.min(5, Math.floor(currency / 5)) }),
   },
   {
@@ -255,7 +223,6 @@ export const RELICS: readonly RelicDef[] = [
     description: `+1 coin at the end of each level for every 4 tiles your deck has above ${LANDLORD_BASE_DECK}.`,
     rarity: "uncommon",
     price: 5,
-    modes: ["deck"],
     onLevelEnd: ({ deckSize = 0 }) => ({ coins: Math.floor(Math.max(0, deckSize - LANDLORD_BASE_DECK) / 4) }),
   },
   {
@@ -264,7 +231,6 @@ export const RELICS: readonly RelicDef[] = [
     description: "Cutting an upgraded tile refunds what its upgrade cost (gold 2, glass 1, wild 4).",
     rarity: "common",
     price: 3,
-    modes: ["deck"],
     onTileRemoved: ({ upgradePrice }) => ({ coins: upgradePrice }),
   },
   {
@@ -273,7 +239,6 @@ export const RELICS: readonly RelicDef[] = [
     description: "+3 coins each time a glass tile breaks.",
     rarity: "common",
     price: 3,
-    modes: ["deck"],
     onWordPlayed: ({ broken }) => ({ coins: broken.length * 3 }),
   },
   {
@@ -282,7 +247,6 @@ export const RELICS: readonly RelicDef[] = [
     description: "Each gold tile in a played word earns +1 coin, but gold tiles no longer count double.",
     rarity: "uncommon",
     price: 5,
-    modes: ["deck"],
     disablesGoldPoints: true,
     onWordPlayed: ({ tileIds, tiles }) => ({ coins: tileIds.filter((id) => tiles[id]!.mod === "gold").length }),
   },
@@ -292,15 +256,11 @@ export const RELICS: readonly RelicDef[] = [
     description: "Pays 12 coins when bought. Every level after pays 3 coins less. Getting rid of it costs 6 coins.",
     rarity: "rare",
     price: 2,
-    modes: ["deck"],
     onBuy: () => ({ coins: 12 }),
     onLevelEnd: () => ({ coins: -3 }),
     sellPrice: -6,
   },
 ];
-
-/** Relics that can appear in `mode`'s shop. */
-export const relicsFor = (mode: GameMode) => RELICS.filter((r) => !r.modes || r.modes.includes(mode));
 
 const BY_ID = new Map(RELICS.map((r) => [r.id, r]));
 
@@ -308,4 +268,15 @@ export function getRelic(id: string): RelicDef {
   const relic = BY_ID.get(id);
   if (!relic) throw new Error(`unknown relic: ${id}`);
   return relic;
+}
+
+/** Relics from the removed board mode, which old run history and stats can still mention. */
+const RETIRED_RELIC_NAMES: Readonly<Record<string, string>> = {
+  "treasure-hunter": "Treasure Hunter",
+  crossroads: "Crossroads",
+};
+
+/** A relic's name for display. Unlike getRelic, never throws: saved history can name relics the game no longer has. */
+export function relicName(id: string): string {
+  return BY_ID.get(id)?.name ?? RETIRED_RELIC_NAMES[id] ?? id;
 }

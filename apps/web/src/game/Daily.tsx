@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { dailyDate, DAILY_CONFIG, LEVEL_KINDS, getStarterDeck, type DeckRunState } from "@wr/engine";
 import type { DailyRecord } from "@/persistence/types";
 import * as api from "./api";
-import { ActionButton } from "./LevelView";
+import { ActionButton } from "./shared";
 import { useGame } from "./store";
 
 const TOTAL_LEVELS = DAILY_CONFIG.rounds * LEVEL_KINDS.length;

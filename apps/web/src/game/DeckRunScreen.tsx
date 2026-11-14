@@ -20,7 +20,7 @@ import {
 import { DailyResult } from "./Daily";
 import { DeckShopView } from "./DeckShopView";
 import { ConsumableBar, RelicBar } from "./Inventory";
-import { ActionButton, CountUp, FACE_DOWN_STYLE, FoundList, MOD_LABEL, MOD_STYLE, TileText, formatBreakdown } from "./LevelView";
+import { ActionButton, CountUp, FACE_DOWN_STYLE, FoundList, MOD_LABEL, MOD_STYLE, TileText, formatBreakdown } from "./shared";
 import { BossBanner, ClearedPanel, RunHeader, RunSummaryPanel } from "./RunChrome";
 import { useGame } from "./store";
 
@@ -66,7 +66,7 @@ export function DeckRunScreen({ run }: { run: DeckRunState }) {
             triggerKey={run.level.played.length}
           />
           {run.level.boss && run.phase === "level" && (
-            <BossBanner boss={run.level.boss} mode="deck" timeLimitSeconds={run.level.timeLimitSeconds} onTimeout={onTimeout} />
+            <BossBanner boss={run.level.boss} timeLimitSeconds={run.level.timeLimitSeconds} onTimeout={onTimeout} />
           )}
           {run.phase === "cleared" && result?.reward && (
             <ClearedPanel
@@ -101,7 +101,7 @@ export function DeckRunScreen({ run }: { run: DeckRunState }) {
             slots={run.config.shop.consumableSlots}
             onUse={run.phase === "level" ? (index) => actDeck({ type: "use-consumable", index }) : undefined}
           />
-          <FoundList found={run.level.played.map((p) => ({ ...p, isTarget: false }))} />
+          <FoundList found={run.level.played} />
           <DrawPile level={run.level} />
           {/* The debug panel lists every word in the hand, which would hand out answers in the daily. */}
           {!dailyRecord && <DeckDebugPanel run={run} />}
@@ -334,7 +334,7 @@ function HandTile({
         faceDown ? FACE_DOWN_STYLE : tile.mod ? MOD_STYLE[tile.mod] : "border-tile-border bg-tile"
       } ${inWord ? "shadow-md ring-2 ring-accent" : "hover:border-accent"}`}
     >
-      <TileText tile={tile} faceDown={faceDown} wholeWild />
+      <TileText tile={tile} faceDown={faceDown} />
       {!faceDown && <span className="absolute bottom-0.5 right-1 text-[10px] font-medium text-muted tabular-nums">{tilePoints(tile)}</span>}
     </motion.button>
   );

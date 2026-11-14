@@ -1,11 +1,11 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { getRelic, getStarterDeck, LEVEL_KINDS, STARTER_DECKS, type StarterDeckId } from "@wr/engine";
+import { getStarterDeck, relicName, LEVEL_KINDS, STARTER_DECKS, type StarterDeckId } from "@wr/engine";
 import { favoriteRelic } from "@/persistence/stats";
-import { isDeckRun, type RunRecord } from "@/persistence/types";
+import type { RunRecord } from "@/persistence/types";
 import { DailyCard, DailyLeaderboard, NamePrompt } from "./Daily";
-import { ActionButton } from "./LevelView";
+import { ActionButton } from "./shared";
 import { useGame } from "./store";
 
 type View = "menu" | "decks" | "stats" | "settings" | "leaderboard";
@@ -40,7 +40,7 @@ function Menu({ onView }: { onView(view: View): void }) {
           <button onClick={continueRun} className="rounded-xl bg-accent px-6 py-3 text-lg font-semibold text-white">
             Continue run
             <span className="block text-xs font-normal opacity-90">
-              {isDeckRun(active) ? `${getStarterDeck(active.starterDeck).name} deck · ` : "Board mode · "}
+              {getStarterDeck(active.starterDeck).name} deck ·{" "}
               Round {active.round + 1} · {LEVEL_KINDS[active.kindIndex]} level · ◎ {active.currency}
             </span>
           </button>
@@ -96,17 +96,13 @@ function ConfirmPanel(props: { message: string; confirmLabel: string; danger?: b
   );
 }
 
-/** A deck id, or "board" for the original mode. */
-type DeckChoice = StarterDeckId | "board";
-
 function DeckPicker({ onBack }: { onBack(): void }) {
   const { save, startRun } = useGame();
   const active = save.activeRun;
-  const [pending, setPending] = useState<DeckChoice | null>(null);
+  const [pending, setPending] = useState<StarterDeckId | null>(null);
 
-  const start = (choice: DeckChoice) => startRun(choice === "board" ? undefined : choice);
   // With a run in progress, ask first: starting over abandons it.
-  const choose = (choice: DeckChoice) => (active ? setPending(choice) : start(choice));
+  const choose = (deck: StarterDeckId) => (active ? setPending(deck) : startRun(deck));
 
   return (
     <>
@@ -114,9 +110,9 @@ function DeckPicker({ onBack }: { onBack(): void }) {
       <p className="-mt-3 text-sm text-muted">Each deck is 40 fragment tiles built around a kind of word, with its own perk.</p>
       {pending && (
         <ConfirmPanel
-          message={`Start a new ${pending === "board" ? "board-mode" : getStarterDeck(pending).name} run? Your current run will end and count as abandoned.`}
+          message={`Start a new ${getStarterDeck(pending).name} run? Your current run will end and count as abandoned.`}
           confirmLabel="Start new run"
-          onConfirm={() => start(pending)}
+          onConfirm={() => startRun(pending)}
           onCancel={() => setPending(null)}
         />
       )}
@@ -132,9 +128,6 @@ function DeckPicker({ onBack }: { onBack(): void }) {
           </button>
         ))}
       </div>
-      <button onClick={() => choose("board")} className="self-center text-sm text-muted underline-offset-2 hover:underline">
-        Or play the original board mode
-      </button>
     </>
   );
 }
@@ -185,7 +178,7 @@ function StatsView({ onBack }: { onBack(): void }) {
     ["Words found", String(stats.totalWordsFound)],
     ["Levels cleared", String(stats.totalLevelsCleared)],
     ["Best word", stats.bestWord ? `${stats.bestWord.word} (${stats.bestWord.score})` : "—"],
-    ["Favorite relic", favorite ? getRelic(favorite).name : "—"],
+    ["Favorite relic", favorite ? relicName(favorite) : "—"],
   ];
 
   return (
@@ -222,7 +215,7 @@ function HistoryRow({ record: r }: { record: RunRecord }) {
       </div>
       <div className="mt-1 flex justify-between gap-2 text-xs text-muted">
         <span className="truncate">
-          {r.relics.length > 0 ? r.relics.map((id) => getRelic(id).name).join(", ") : "No relics"}
+          {r.relics.length > 0 ? r.relics.map(relicName).join(", ") : "No relics"}
           {r.bestWord && ` · best: ${r.bestWord.word}`}
         </span>
         <span className="shrink-0">{new Date(r.endedAt).toLocaleDateString()}</span>

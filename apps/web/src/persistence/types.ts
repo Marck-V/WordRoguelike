@@ -1,13 +1,15 @@
-import type { DeckRunAction, DeckRunState, RunState } from "@wr/engine";
+import type { DeckRunAction, DeckRunState } from "@wr/engine";
 
-/** A board-mode or deck-mode run. Deck runs carry `mode: "deck"`. */
-export type AnyRun = RunState | DeckRunState;
-
-export const isDeckRun = (run: AnyRun): run is DeckRunState => "mode" in run && run.mode === "deck";
+/**
+ * True for a deck run. The game used to have a second, board-based mode; a
+ * saved run from it is anything without `mode: "deck"`, and is dropped on load.
+ */
+export const isDeckRun = (run: unknown): run is DeckRunState =>
+  typeof run === "object" && run !== null && (run as { mode?: unknown }).mode === "deck";
 
 /** The run in progress, saved after every action. */
 export interface ActiveRunRecord {
-  run: AnyRun;
+  run: DeckRunState;
   startedAt: number;
   /** Time already spent on the current level, so a timed boss resumes where it left off. */
   levelElapsedMs: number;
@@ -17,7 +19,7 @@ export interface ActiveRunRecord {
 /** One finished (or abandoned) run, for history and stats. */
 export interface RunRecord {
   seed: string;
-  /** Missing on records saved before deck mode existed, which were all board runs. */
+  /** "board" on records from the old board mode; missing on records from before deck mode, which were board runs too. */
   mode?: "board" | "deck";
   starterDeck?: string;
   won: boolean;

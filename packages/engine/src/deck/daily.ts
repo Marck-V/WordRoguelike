@@ -3,7 +3,6 @@
 // engine to get the official result, so nothing the client reports is trusted.
 import type { BossId } from "../bosses";
 import { createRng } from "../rng";
-import type { RunSummary } from "../run";
 import { STARTER_DECKS, type StarterDeckId } from "./deck";
 import {
   createDeckRun,
@@ -14,6 +13,7 @@ import {
   type DeckRunConfig,
   type DeckRunContext,
   type DeckRunState,
+  type RunSummary,
 } from "./run";
 
 /**

@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { englishDataset, englishRecommendedTransformers, RegExpMatcher } from "obscenity";
-import { DEFAULT_BOARD_CONFIG, legalSplits, type TargetEntry } from "@wr/engine";
+import { FRAGMENT_RULES, legalSplits, type TargetEntry } from "@wr/engine";
 import { computeFragmentStats } from "./fragment-stats";
 import { dataPath, readWords } from "./paths";
 
@@ -17,7 +17,7 @@ const OVERLAP_PENALTY = 0.75;
 /** Extra weight on a split's weakest fragment, so one junk chunk can't ride on three good ones. */
 const WEAKEST_WEIGHT = 2;
 
-const { fragmentsPerTarget: parts, minFragmentLength: min, maxFragmentLength: max } = DEFAULT_BOARD_CONFIG;
+const { fragmentsPerTarget: parts, minFragmentLength: min, maxFragmentLength: max } = FRAGMENT_RULES;
 
 const common = readWords("common.txt");
 const commonSet = new Set(common);
@@ -78,7 +78,7 @@ const targets: TargetEntry[] = [];
 for (const word of common) {
   if (word.length < parts * min || word.length > parts * max) continue;
   if (isBlocked(word) || isPluralForm(word)) continue;
-  // A split that repeats a fragment would put duplicate tiles on the board.
+  // A split that repeats a fragment would put duplicate tiles in a starter deck.
   const splits = legalSplits(word, parts, min, max).filter((s) => new Set(s).size === s.length);
   if (splits.length < MIN_SPLITS) continue;
   targets.push({ word, splits: pickVariedSplits(splits) });

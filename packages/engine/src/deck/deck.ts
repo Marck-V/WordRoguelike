@@ -1,7 +1,6 @@
 // Decks of fragment tiles for deck mode, the starter decks ("word sets"),
 // and how much each tile is worth.
-import type { Tile } from "../board/types";
-import type { TargetEntry } from "../board/types";
+import type { Tile, TargetEntry } from "../types";
 import type { Rng } from "../rng";
 
 /** Scrabble letter values: tiles with rare letters are worth more but are harder to use. */

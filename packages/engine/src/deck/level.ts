@@ -2,13 +2,15 @@
 // or discard to draw new tiles, and reach the target before plays run out.
 // Played and discarded tiles leave the hand for the rest of the level.
 import type { Dictionary } from "../dictionary";
-import type { Tile } from "../board/types";
+import type { Tile } from "../types";
 import { BOSS_PARAMS, type BossId } from "../bosses";
-import { GLASS_BONUS } from "../items";
 import { getRelic } from "../relics";
 import { createRng, type Rng } from "../rng";
 import { finishScore, type ScoreBreakdown, type ScoreStep } from "../scoring";
 import { tilePoints } from "./deck";
+
+/** Bonus points a glass tile adds to a word. */
+export const GLASS_BONUS = 6;
 
 /** Chance a glass tile breaks each time it is played. */
 export const GLASS_BREAK_CHANCE = 0.5;
@@ -99,7 +101,7 @@ export function createHandLevel({ deck, targetScore, relics, boss, rng, config =
   for (const id of relics) {
     const start = getRelic(id).onLevelStart?.();
     handSize += start?.handSize ?? 0;
-    plays += start?.submissions ?? 0;
+    plays += start?.plays ?? 0;
     discards += start?.discards ?? 0;
   }
   if (boss === "single-use") discards = 0;
@@ -241,12 +243,9 @@ export function scoreHandWord(state: HandLevelState, tileIds: readonly number[],
     state.relics,
     state.relicMemory,
     {
-      mode: "deck",
       word,
       tileIds,
       tiles: state.tiles,
-      isTarget: false,
-      targetsTouched: 0,
       wordsScored: state.played.length,
       playsLeft: state.playsLeft,
       discardsUsed: state.discardsUsed,

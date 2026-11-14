@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { isDeckRun, type AnyRun } from "@/persistence/types";
+import type { DeckRunState } from "@wr/engine";
 import { playSound } from "./sound";
 
 /** Plays sounds for what changed between the previous and current run state. */
-export function useRunSounds(run: AnyRun | null, enabled: boolean) {
+export function useRunSounds(run: DeckRunState | null, enabled: boolean) {
   const prev = useRef(run);
 
   useEffect(() => {
@@ -18,13 +18,11 @@ export function useRunSounds(run: AnyRun | null, enabled: boolean) {
       if (run.phase === "lost") return playSound("lose");
     }
 
-    // Words scored, in either mode.
-    const words = isDeckRun(run) ? run.level.played : run.level.found;
-    const prevWords = isDeckRun(before) ? before.level.played : before.level.found;
-    if (words.length > prevWords.length) {
+    const words = run.level.played;
+    if (words.length > before.level.played.length) {
       const word = words.at(-1)!;
-      playSound("isTarget" in word && word.isTarget ? "hidden" : "word");
-      if (word.score.steps.some((s) => s.source !== "tiles" && s.source !== "hidden")) playSound("relic");
+      playSound("word");
+      if (word.score.steps.some((s) => s.source !== "tiles")) playSound("relic");
       return;
     }
 
@@ -33,7 +31,7 @@ export function useRunSounds(run: AnyRun | null, enabled: boolean) {
     if (level.lastRejection && level !== prevLevel) return playSound("invalid");
     if (level.selected.length > prevLevel.selected.length) return playSound("select", level.selected.length - 1);
     // A discard empties the selection without scoring.
-    if (isDeckRun(run) && isDeckRun(before) && run.level.discardsUsed > before.level.discardsUsed) return playSound("select", 0);
+    if (run.level.discardsUsed > before.level.discardsUsed) return playSound("select", 0);
 
     const spent = before.currency - run.currency;
     if (run.phase === "shop" && spent !== 0) playSound("buy");

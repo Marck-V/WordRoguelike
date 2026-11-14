@@ -1,11 +1,11 @@
 "use client";
 
-// Pieces shared by board-mode and deck-mode runs: the header, boss banner and
+// Pieces around a run: the header, boss banner and
 // timer, and the end-of-level panels.
 import { useEffect, useState } from "react";
 import { motion } from "motion/react";
-import { bossRule, getBoss, LEVEL_KINDS, type BossId, type LevelKind, type Reward, type RunSummary } from "@wr/engine";
-import { ActionButton } from "./LevelView";
+import { getBoss, LEVEL_KINDS, type BossId, type LevelKind, type Reward, type RunSummary } from "@wr/engine";
+import { ActionButton } from "./shared";
 import { useGame } from "./store";
 
 export const KIND_LABEL: Record<LevelKind, string> = { small: "Small", big: "Big", boss: "Boss" };
@@ -86,14 +86,12 @@ function MuteButton() {
 
 interface BossBannerProps {
   boss: BossId;
-  mode: "board" | "deck";
   timeLimitSeconds: number | null;
   onTimeout(): void;
 }
 
-export function BossBanner({ boss, mode, timeLimitSeconds, onTimeout }: BossBannerProps) {
-  const { name } = getBoss(boss);
-  const { description } = bossRule(boss, mode);
+export function BossBanner({ boss, timeLimitSeconds, onTimeout }: BossBannerProps) {
+  const { name, description } = getBoss(boss);
   const timersOn = useGame((s) => s.save.settings.bossTimeLimits);
   const timed = timeLimitSeconds !== null;
   return (

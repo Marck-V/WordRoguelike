@@ -1,12 +1,11 @@
 // A deck-mode run: pick a starter deck, then play rounds of small, big and boss
 // levels with rising targets. Clearing a level pays coins for the shop, which
-// grows and shapes the deck. Pure reducer, like the board run.
-import type { Tile, TargetEntry } from "../board/types";
-import { bossForRound, bossRule, type BossId } from "../bosses";
+// grows and shapes the deck. A pure reducer: the same seed and actions always give the same run.
+import type { Tile, TargetEntry } from "../types";
+import { bossForRound, getBoss, type BossId } from "../bosses";
 import type { Dictionary } from "../dictionary";
 import { getRelic, type RelicDef } from "../relics";
 import { createRng } from "../rng";
-import { LEVEL_KINDS, type LevelKind, type LevelResult, type Reward, type RunSummary } from "../run";
 import { buildStarterDeck, getStarterDeck, type StarterDeckId } from "./deck";
 import {
   createHandLevel,
@@ -29,6 +28,42 @@ import {
   type TileSpec,
   TILE_MOD_INFO,
 } from "./shop";
+
+/** Each round is a small, a big and a boss level. */
+export const LEVEL_KINDS = ["small", "big", "boss"] as const;
+export type LevelKind = (typeof LEVEL_KINDS)[number];
+
+export interface Reward {
+  clear: number;
+  /** Coins for plays left over. (Named from before plays were called plays; kept so saves still read.) */
+  submissionsLeft: number;
+  overkill: number;
+  /** Coins from relics: earned during the level and paid at its end (negative for a running cost). */
+  relics: number;
+  total: number;
+}
+
+export interface LevelResult {
+  round: number;
+  kind: LevelKind;
+  targetScore: number;
+  score: number;
+  wordsFound: number;
+  /** Highest-scoring word of the level, if any was played. */
+  bestWord: { word: string; score: number } | null;
+  /** Null when the level was lost. */
+  reward: Reward | null;
+}
+
+export interface RunSummary {
+  totalScore: number;
+  levelsCleared: number;
+  /** 1-based round the run ended in. */
+  roundReached: number;
+  wordsFound: number;
+  currencyEarned: number;
+  bestWord: { word: string; score: number } | null;
+}
 
 export interface DeckRunConfig {
   rounds: number;
@@ -104,7 +139,7 @@ export const deckLevelKind = (run: Pick<DeckRunState, "kindIndex">): LevelKind =
 
 /** Rounded to the nearest 5 so targets read cleanly. */
 export function deckTarget(config: DeckRunConfig, round: number, kind: LevelKind, boss: BossId | null): number {
-  const factor = boss ? bossRule(boss, "deck").targetFactor : 1;
+  const factor = boss ? getBoss(boss).targetFactor : 1;
   const raw = config.baseTarget * config.roundGrowth ** round * config.kindTargetMult[kind] * factor;
   return Math.max(5, Math.round(raw / 5) * 5);
 }
@@ -203,7 +238,7 @@ export function computeDeckReward(config: DeckRunConfig, kind: LevelKind, level:
   const overkill = Math.max(0, Math.floor((level.score - level.targetScore) / perCoin));
   // Coins relics earned during the level, plus their level-end pay (which can be a cost).
   const relics =
-    (level.coinsEarned ?? 0) + relicCoins(level.relics, (r) => r.onLevelEnd?.({ submissionsLeft: level.playsLeft, deckSize }));
+    (level.coinsEarned ?? 0) + relicCoins(level.relics, (r) => r.onLevelEnd?.({ playsLeft: level.playsLeft, deckSize }));
   return { clear, submissionsLeft, overkill, relics, total: Math.max(0, clear + submissionsLeft + overkill + relics) };
 }
 

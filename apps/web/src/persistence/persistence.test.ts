@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto";
 import { describe, expect, it } from "vitest";
-import { createDeckRun, createRun, runReducer, type RunAction, type RunState } from "@wr/engine";
+import { createDeckRun, deckRunReducer, handWordPaths, type DeckRunAction, type DeckRunState } from "@wr/engine";
 import { loadData } from "../../../../packages/engine/test/load-data";
 import { addUnlocks, finishRun, loadSave, openSaveDb, putActiveRun, putSettings, replaceSave } from "./db";
 import { buildSaveFile, parseSaveFile } from "./saveFile";
@@ -9,16 +9,21 @@ import { EMPTY_SAVE, EMPTY_STATS, type RunRecord } from "./types";
 
 const ctx = loadData();
 
-/** A run that cleared its first level by finding one hidden word, then ended. */
-function finishedRun(seed: string): RunState {
-  let run = createRun(ctx, seed);
-  run = { ...run, level: { ...run.level, targetScore: 1 } };
-  const actions: RunAction[] = [
-    ...run.level.board.targets[0]!.tileIds.map((tileId): RunAction => ({ type: "level", action: { type: "select", tileId } })),
-    { type: "level", action: { type: "submit" } },
+/** Plays the first 2-tile word in the hand. */
+function playAWord(run: DeckRunState): { run: DeckRunState; word: string } {
+  const path = handWordPaths(run.level.tiles, run.level.hand, ctx.dict, 4, 1).find((p) => p.tileIds.length === 2)!;
+  const actions: DeckRunAction[] = [
+    ...path.tileIds.map((tileId): DeckRunAction => ({ type: "level", action: { type: "select", tileId } })),
+    { type: "level", action: { type: "play" } },
   ];
-  run = actions.reduce((r, a) => runReducer(r, a, ctx), run);
-  return { ...run, phase: "lost" };
+  return { run: actions.reduce((r, a) => deckRunReducer(r, a, ctx), run), word: path.words[0]! };
+}
+
+/** A run that cleared its first level with one word, then ended. */
+function finishedRun(seed: string): { run: DeckRunState; word: string } {
+  const start = createDeckRun(ctx, seed, "classic");
+  const { run, word } = playAWord({ ...start, level: { ...start.level, targetScore: 1 } });
+  return { run: { ...run, phase: "lost" }, word };
 }
 
 const record = (overrides: Partial<RunRecord> = {}): RunRecord => ({
@@ -39,26 +44,22 @@ const record = (overrides: Partial<RunRecord> = {}): RunRecord => ({
 
 describe("stats", () => {
   it("builds a record from a finished run", () => {
-    const run = finishedRun("stats-record");
+    const { run, word } = finishedRun("stats-record");
     const r = recordFromRun(run, { startedAt: 10, endedAt: 20, dictVersion: "v" });
     expect(r.seed).toBe("stats-record");
+    expect(r.mode).toBe("deck");
     expect(r.won).toBe(false);
     expect(r.levelsCleared).toBe(1);
-    expect(r.bestWord?.word).toBe(run.level.board.targets[0]!.word);
+    expect(r.bestWord?.word).toBe(word);
   });
 
   it("counts the level in progress when a run is abandoned mid-level", () => {
-    let run = createRun(ctx, "stats-abandon");
-    const actions: RunAction[] = [
-      ...run.level.board.targets[0]!.tileIds.map((tileId): RunAction => ({ type: "level", action: { type: "select", tileId } })),
-      { type: "level", action: { type: "submit" } },
-    ];
-    run = actions.reduce((r, a) => runReducer(r, a, ctx), run);
+    const { run, word } = playAWord(createDeckRun(ctx, "stats-abandon", "classic"));
     expect(run.phase).toBe("level");
     const r = recordFromRun(run, { startedAt: 1, endedAt: 2, dictVersion: "v", abandoned: true });
     expect(r.totalScore).toBe(run.level.score);
     expect(r.wordsFound).toBe(1);
-    expect(r.bestWord?.word).toBe(run.level.board.targets[0]!.word);
+    expect(r.bestWord?.word).toBe(word);
   });
 
   it("accumulates totals and keeps bests", () => {
@@ -86,7 +87,7 @@ describe("save files", () => {
     stats: applyRunToStats(EMPTY_STATS, record()),
     settings: { bossTimeLimits: false, sound: false },
     unlocks: [{ relicId: "gerund", unlockedAt: 3 }],
-    activeRun: { run: createRun(ctx, "export-run"), startedAt: 1, levelElapsedMs: 500, dictVersion: "v" },
+    activeRun: { run: createDeckRun(ctx, "export-run", "classic"), startedAt: 1, levelElapsedMs: 500, dictVersion: "v" },
   };
 
   it("round-trips through JSON", () => {
@@ -138,7 +139,7 @@ describe("IndexedDB storage", () => {
 
   it("saves the active run, then finishing it moves it into history", async () => {
     const db = await freshDb();
-    const active = { run: createRun(ctx, "db-run"), startedAt: 1, levelElapsedMs: 0, dictVersion: "v" };
+    const active = { run: createDeckRun(ctx, "db-run", "classic"), startedAt: 1, levelElapsedMs: 0, dictVersion: "v" };
     await putActiveRun(db, active);
     expect((await loadSave(db)).activeRun).toEqual(active);
 

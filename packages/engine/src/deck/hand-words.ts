@@ -2,7 +2,7 @@
 // simulation bots and the debug panel. A wild tile's letters can be anything,
 // so the search walks a trie of the dictionary and lets each "?" follow every
 // branch, which still cuts off dead ends as early as the plain prefix search.
-import type { Tile } from "../board/types";
+import type { Tile } from "../types";
 import type { Dictionary } from "../dictionary";
 import { spellTiles } from "./level";
 

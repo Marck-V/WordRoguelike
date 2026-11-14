@@ -1,102 +1,95 @@
 import { describe, expect, it } from "vitest";
 import {
-  applyTileMods,
-  computeReward,
+  computeDeckReward,
+  createDictionary,
+  createHandLevel,
   createRng,
-  DEFAULT_RUN_CONFIG,
-  levelReducer,
-  NO_TILE_UPGRADES,
+  DEFAULT_DECK_RUN,
+  handLevelReducer,
   RELICS,
+  tilePoints,
+  type HandLevelAction,
+  type HandLevelState,
+  type Tile,
+  type TileMod,
 } from "../src";
-import { board, dict, lastTotal, level, submit } from "./fixtures";
+
+// Tiles 0-7 make up the whole opening hand.
+const TEXTS = ["end", "ing", "ab", "ba", "cd", "ef", "zy", "qo"];
+const dict = createDictionary({
+  accept: ["end", "ending", "ab", "abba", "abcdef", "abbacdef", "cdab"],
+  common: [],
+  version: "test",
+});
+
+const deck = (mods: Partial<Record<number, TileMod>> = {}): Tile[] =>
+  TEXTS.map((text, id) => ({ id, text, ...(mods[id] ? { mod: mods[id] } : {}) }));
+
+const level = (relics: string[] = [], tiles = deck()): HandLevelState =>
+  createHandLevel({ deck: tiles, targetScore: 1e6, relics, boss: null, rng: createRng("relics") });
+
+const play = (s: HandLevelState, ...ids: number[]) =>
+  [...ids.map((tileId): HandLevelAction => ({ type: "select", tileId })), { type: "play" } as HandLevelAction].reduce(
+    (state, a) => handLevelReducer(state, a, dict),
+    s,
+  );
+const lastTotal = (s: HandLevelState) => s.played.at(-1)!.score.total;
+const pts = (...ids: number[]) => ids.reduce((n, id) => n + tilePoints({ id, text: TEXTS[id]! }), 0);
 
 describe("relics", () => {
   it("every relic has a unique id and a hook", () => {
     expect(new Set(RELICS.map((r) => r.id)).size).toBe(RELICS.length);
-    for (const r of RELICS) expect(r.onWordScored ?? r.onLevelStart ?? r.onLevelEnd ?? r.onWordPlayed ?? r.onShopEnter ?? r.onTileRemoved ?? r.onBuy).toBeDefined();
+    for (const r of RELICS) {
+      expect(r.onWordScored ?? r.onLevelStart ?? r.onLevelEnd ?? r.onWordPlayed ?? r.onShopEnter ?? r.onTileRemoved ?? r.onBuy).toBeDefined();
+    }
   });
 
-  // [relic, tiles to submit, expected total]
+  // [relic, tiles to play, expected total]. A word scores its tiles' points × the tile count.
   const cases: [string, number[], number][] = [
-    ["gerund", [0, 1], Math.round(2 * 1.5)], // "ending"
-    ["open-vowel", [0], 1 * 3], // "end"
-    ["short-stack", [4], 1 + 4], // "ab"
-    ["long-game", [4, 5, 6, 7], (8 + 8) * 3], // hidden "abbacdef": base 8 + hidden 8, mult 1+2
-    ["treasure-hunter", [4, 5, 6, 7], (8 + 8) * 2],
-    ["crossroads", [0, 4], 2 * 3], // "endab" touches both hidden words
-    ["doubles", [4, 5], 2 + 3], // "abba"
-    ["opening-act", [6, 4], 2 * 2], // "cdab", first word
+    ["gerund", [0, 1], Math.round(pts(0, 1) * 2 * 1.5)], // "ending"
+    ["open-vowel", [0], pts(0) * 3], // "end": triple base
+    ["short-stack", [2], pts(2) + 4], // "ab"
+    ["long-game", [2, 3, 4, 5], pts(2, 3, 4, 5) * (4 + 2)], // "abbacdef"
+    ["doubles", [2, 3], (pts(2, 3) + 3) * 2], // "abba"
+    ["opening-act", [4, 2], pts(4, 2) * 2 * 2], // "cdab", the level's first word
   ];
   it.each(cases)("%s scores tiles %j as %i", (relic, tiles, expected) => {
-    expect(lastTotal(submit(level([relic]), tiles))).toBe(expected);
+    expect(lastTotal(play(level([relic]), ...tiles))).toBe(expected);
   });
 
   it("does nothing when its condition is not met", () => {
-    expect(lastTotal(submit(level(["gerund"]), [0]))).toBe(1); // "end"
-    expect(lastTotal(submit(level(["crossroads"]), [6, 7]))).toBe(2); // "cdef", one hidden word
-    const second = submit(submit(level(["opening-act"]), [4]), [6, 4]);
-    expect(lastTotal(second)).toBe(2);
+    expect(lastTotal(play(level(["gerund"]), 0))).toBe(pts(0)); // "end"
+    const second = play(play(level(["opening-act"]), 2), 4, 3); // "cdba" isn't a word...
+    expect(second.lastRejection).toBe("not-a-word");
+    const later = play(play(level(["opening-act"]), 0), 4, 2); // ..."cdab" after "end" is
+    expect(lastTotal(later)).toBe(pts(4, 2) * 2);
   });
 
   it("rule-of-three adds +1 mult from the third 3-tile word on", () => {
-    let s = level(["rule-of-three"]);
-    s = submit(s, [6, 4, 7]); // cdabef
-    s = submit(s, [7, 4, 6]); // efabcd
-    expect(lastTotal(s)).toBe(4);
-    s = submit(s, [4]); // "ab", 1 tile: doesn't count
-    expect(lastTotal(s)).toBe(1);
-    expect(s.relicMemory["rule-of-three"]).toBe(2);
-
-    // The board has only two 3-tile words, so start a level with two already counted.
-    const third = submit({ ...level(["rule-of-three"]), relicMemory: { "rule-of-three": 2 } }, [6, 4, 7]);
-    expect(lastTotal(third)).toBe(4 * 2);
-    const after = submit(third, [6, 4]); // "cdab", 2 tiles: mult stays for the rest of the level
-    expect(lastTotal(after)).toBe(2 * 2);
+    // Start with two 3-tile words already counted this level.
+    const third = play({ ...level(["rule-of-three"]), relicMemory: { "rule-of-three": 2 } }, 2, 4, 5); // abcdef
+    expect(lastTotal(third)).toBe(pts(2, 4, 5) * (3 + 1));
+    expect(third.relicMemory["rule-of-three"]).toBe(3);
+    const after = play(third, 0); // "end", 1 tile: the +1 stays for the rest of the level
+    expect(lastTotal(after)).toBe(pts(0) * (1 + 1));
   });
 
   it("goldsmith adds +1 mult per gold tile", () => {
-    const s = submit(level(["goldsmith"], board({ 4: "gold" })), [4]);
-    expect(lastTotal(s)).toBe(1 * 2 * 2); // gold doubles base, goldsmith +1 mult
+    const s = play(level(["goldsmith"], deck({ 2: "gold" })), 2); // gold "ab": points doubled, mult 1 + 1
+    expect(lastTotal(s)).toBe(pts(2) * 2 * 2);
   });
 
-  it("deep-pockets adds a submission at level start", () => {
-    expect(level(["deep-pockets"]).submissionsLeft).toBe(9);
+  it("deep-pockets adds a play at level start", () => {
+    expect(level(["deep-pockets"]).playsLeft).toBe(level().playsLeft + 1);
   });
 
-  it("thrift pays a coin per unused submission", () => {
-    const s = { ...level(["thrift"]), score: 50, targetScore: 50, submissionsLeft: 3 };
-    expect(computeReward(DEFAULT_RUN_CONFIG, "small", s).relics).toBe(3);
+  it("thrift pays a coin per play left over", () => {
+    const s = { ...level(["thrift"]), status: "won" as const, playsLeft: 3 };
+    expect(computeDeckReward(DEFAULT_DECK_RUN, "small", s).relics).toBe(3);
   });
 
   it("applies phases in order: base multipliers, bonus, then mult", () => {
-    // "ab": base 1 ×3 (open-vowel) = 3, +4 bonus (short-stack) = 7, ×2 (opening-act) = 14
-    expect(lastTotal(submit(level(["opening-act", "short-stack", "open-vowel"]), [4]))).toBe(14);
-  });
-});
-
-describe("tile mods", () => {
-  it("gold doubles base points", () => {
-    expect(lastTotal(submit(level([], board({ 6: "gold", 4: "gold" })), [6, 4]))).toBe(2 * 2 * 2);
-  });
-
-  it("glass adds a bonus once, then breaks", () => {
-    const s = submit(level([], board({ 4: "glass" })), [4]);
-    expect(lastTotal(s)).toBe(1 + 6);
-    expect(s.broken).toEqual([4]);
-    expect(levelReducer(s, { type: "select", tileId: 4 }, dict).selected).toEqual([]);
-  });
-
-  it("wildcard matches any letter at its position", () => {
-    // "cd" with a wildcard at index 1 reads "c?"; "c?ab" -> "cdab"
-    const s = submit(level([], board({ 6: "wildcard" }, 1)), [6, 4]);
-    expect(s.found.at(-1)!.word).toBe("cdab");
-  });
-
-  it("assigns upgrades to distinct tiles, deterministically", () => {
-    const upgrades = { ...NO_TILE_UPGRADES, gold: 2, glass: 1, wildcard: 1 };
-    const a = applyTileMods(board(), upgrades, createRng("mods"));
-    expect(a).toEqual(applyTileMods(board(), upgrades, createRng("mods")));
-    const mods = a.tiles.map((t) => t.mod).filter(Boolean);
-    expect(mods.sort()).toEqual(["glass", "gold", "gold", "wildcard"]);
+    // "ab": base ×3 (open-vowel), +4 bonus (short-stack), mult 1 ×2 (opening-act)
+    expect(lastTotal(play(level(["opening-act", "short-stack", "open-vowel"]), 2))).toBe((pts(2) * 3 + 4) * 2);
   });
 });

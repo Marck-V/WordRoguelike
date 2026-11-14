@@ -8,7 +8,6 @@ import {
   handLevelReducer,
   hasPlayableWord,
   settleHandLevel,
-  relicsFor,
   tilePoints,
   type BossId,
   type HandLevelAction,
@@ -163,14 +162,7 @@ describe("tile mods", () => {
   });
 });
 
-describe("deck-mode relics", () => {
-  it("only deck-compatible relics are offered in deck mode", () => {
-    const ids = relicsFor("deck").map((r) => r.id);
-    expect(ids).not.toContain("treasure-hunter");
-    expect(ids).not.toContain("crossroads");
-    expect(ids).toContain("hoarder");
-  });
-
+describe("relics in a level", () => {
   it("hoarder and recycler change the level's hand size and discards", () => {
     const s = level({ relics: ["hoarder", "recycler"], tiles: deck({}, 10) });
     expect(s.hand).toHaveLength(9);
@@ -234,7 +226,7 @@ describe("wild tiles", () => {
   });
 });
 
-describe("deck-mode bosses", () => {
+describe("bosses", () => {
   it("the Miser removes discards", () => {
     expect(level({ boss: "single-use" }).discardsLeft).toBe(0);
   });
@@ -287,7 +279,7 @@ describe("deck-mode bosses", () => {
   it("the Ceiling caps mult at the deck cap", () => {
     // abcdef: 3 tiles, mult 3; long-game doesn't apply (not 4 tiles), so use opening-act ×2 -> 6, capped to 3.
     const s = play(level({ boss: "mult-cap", relics: ["opening-act"] }), 2, 4, 5);
-    expect(s.played[0]!.score.multiplier).toBe(BOSS_PARAMS.deckMultCap);
+    expect(s.played[0]!.score.multiplier).toBe(BOSS_PARAMS.multCap);
   });
 
   it("the Gatekeeper rejects 1-tile words", () => {

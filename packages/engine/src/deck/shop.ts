@@ -2,9 +2,11 @@
 // Every visit (and every reroll) draws a fresh set from large pools. Tiles can
 // also be cut from the deck, but each cut costs more than the last for the
 // rest of the run, so thinning competes with everything else for coins.
-import type { Tile, TargetEntry } from "../board/types";
-import type { UpgradeMod } from "../items";
-import { relicsFor, type Rarity } from "../relics";
+import type { Tile, TargetEntry, TileMod } from "../types";
+import { RELICS, type Rarity } from "../relics";
+
+/** Upgrades the shop sells; "cursed" is boss-only. */
+export type UpgradeMod = Exclude<TileMod, "cursed">;
 import { createRng, type Rng } from "../rng";
 import { edgeFragmentFrequency, fragmentFrequency, heavyFragments, tilePoints, weightedFragment } from "./deck";
 
@@ -158,7 +160,7 @@ export function createDeckShop(opts: {
   const rng = createRng(opts.seed, "deck-shop", opts.round, opts.kindIndex, opts.rerolls);
   const offers: DeckShopOffer[] = [];
 
-  let pool = relicsFor("deck").filter((r) => !opts.ownedRelics.includes(r.id));
+  let pool = RELICS.filter((r) => !opts.ownedRelics.includes(r.id));
   for (let i = 0; i < config.relicOffers && pool.length > 0; i++) {
     const relic = weightedPick(rng, pool, (r) => config.rarityWeights[r.rarity]);
     pool = pool.filter((r) => r !== relic);
