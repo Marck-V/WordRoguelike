@@ -1,7 +1,7 @@
 // The deck-mode shop: relics, individual tiles, a tile pack and a consumable.
-// Every visit (and every reroll) draws a fresh set from large pools. Deck-
-// building comes from choosing what to add; there is no way to remove tiles,
-// so every addition is a trade-off against dilution.
+// Every visit (and every reroll) draws a fresh set from large pools. Tiles can
+// also be cut from the deck, but each cut costs more than the last for the
+// rest of the run, so thinning competes with everything else for coins.
 import type { Tile, TargetEntry } from "../board/types";
 import type { UpgradeMod } from "../items";
 import { relicsFor, type Rarity } from "../relics";
@@ -73,6 +73,8 @@ export interface DeckShopState {
   openPack: TileSpec[] | null;
   /** Which pack is open. Missing on shops saved before pack types existed. */
   openPackId?: PackId | null;
+  /** Coins relics paid on arrival (e.g. Piggy Bank), for the shop to show. */
+  arrivalCoins?: number;
 }
 
 export interface DeckShopConfig {
@@ -88,6 +90,12 @@ export interface DeckShopConfig {
   relicSlots: number;
   consumableSlots: number;
   rarityWeights: Record<Rarity, number>;
+  /** Price of the run's first tile cut. */
+  removeBaseCost: number;
+  /** Each cut makes every later cut this much dearer, for the rest of the run. */
+  removeCostStep: number;
+  /** Cuts stop once the deck is this small. */
+  minDeckSize: number;
 }
 
 export const DEFAULT_DECK_SHOP: DeckShopConfig = {
@@ -102,6 +110,9 @@ export const DEFAULT_DECK_SHOP: DeckShopConfig = {
   relicSlots: 5,
   consumableSlots: 2,
   rarityWeights: { common: 6, uncommon: 3, rare: 1 },
+  removeBaseCost: 4,
+  removeCostStep: 4,
+  minDeckSize: 20,
 };
 
 /**

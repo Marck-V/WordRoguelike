@@ -8,9 +8,16 @@
 //
 // Usage: npm run thin:sim -w @wr/engine -- [--mode curve|runs|both]
 //          curve: [--decks 12] [--levels 60] [--min 20] [--step 4]
-//          runs:  [--runs 200] [--floor 24]
+//          runs:  [--runs 200] [--floor 24] [--workers N]
 //          both:  [--samples 120]
+//
+// "runs" spreads its work over worker threads (default: one per CPU core but
+// one); every run is seeded by its rule and index, so results don't depend on
+// how many workers there are. --workers 1 runs everything in this thread.
+import { availableParallelism } from "node:os";
+import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import {
+  DEFAULT_DECK_RUN,
   createDeckRun,
   createHandLevel,
   createRng,
@@ -140,6 +147,8 @@ function runCurve() {
 }
 
 // ---------- part 2: full runs under removal policies ----------
+
+const LAST_ROUND = DEFAULT_DECK_RUN.rounds;
 
 interface Policy {
   name: string;
@@ -292,10 +301,8 @@ function simulateRun(policy: Policy, i: number): Outcome {
   };
 }
 
-function runPolicies() {
-  const runs = Number(opt("runs", "200"));
-  const floor = Number(opt("floor", "24"));
-  const policies: Policy[] = [
+function buildPolicies(floor: number): Policy[] {
+  return [
     { name: "no thinning", floor },
     { name: "boss reward: 1 free cut", floor, free: (run) => (run.kindIndex === 2 ? 1 : 0) },
     { name: "pack can become a cut", floor, packCut: true },
@@ -305,6 +312,86 @@ function runPolicies() {
     { name: "shop, 6c then +4 per cut", floor, price: (n) => 6 + 4 * n },
     { name: `shop, 4c each, floor 32`, floor: 32, price: () => 4 },
   ];
+}
+
+/** One slice of the work: runs [from, to) under one rule. */
+interface Job {
+  policy: number;
+  from: number;
+  to: number;
+}
+
+interface WorkerInit {
+  floor: number;
+}
+
+/** Worker side: plays each job it's sent and posts the outcomes back. */
+function serveJobs() {
+  const { floor } = workerData as WorkerInit;
+  const policies = buildPolicies(floor);
+  parentPort!.on("message", (job: Job | null) => {
+    if (!job) return process.exit(0);
+    const outcomes: Outcome[] = [];
+    for (let i = job.from; i < job.to; i++) outcomes.push(simulateRun(policies[job.policy]!, i));
+    parentPort!.postMessage({ job, outcomes });
+  });
+}
+
+/**
+ * Plays every rule's runs on a pool of worker threads and returns the
+ * outcomes per rule, in run order. Calls `onRuleDone` as each rule finishes.
+ */
+async function playAll(
+  policies: Policy[],
+  runs: number,
+  floor: number,
+  workers: number,
+  onRuleDone: (policy: number) => void,
+): Promise<Outcome[][]> {
+  const results = policies.map(() => new Array<Outcome>(runs));
+  const remaining = policies.map(() => runs);
+  // Small slices keep every worker busy until the end.
+  const chunk = Math.max(1, Math.ceil(runs / Math.max(4, Math.ceil((workers * 3) / policies.length))));
+  const queue: Job[] = [];
+  for (let from = 0; from < runs; from += chunk) {
+    for (let p = 0; p < policies.length; p++) queue.push({ policy: p, from, to: Math.min(runs, from + chunk) });
+  }
+
+  if (workers <= 1) {
+    for (const job of queue) {
+      for (let i = job.from; i < job.to; i++) results[job.policy]![i] = simulateRun(policies[job.policy]!, i);
+      if ((remaining[job.policy]! -= job.to - job.from) === 0) onRuleDone(job.policy);
+    }
+    return results;
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    let active = 0;
+    const init: WorkerInit = { floor };
+    for (let w = 0; w < Math.min(workers, queue.length); w++) {
+      const worker = new Worker(new URL(import.meta.url), { workerData: init, argv: process.argv.slice(2) });
+      active++;
+      const feed = () => worker.postMessage(queue.shift() ?? null);
+      worker.on("message", ({ job, outcomes }: { job: Job; outcomes: Outcome[] }) => {
+        outcomes.forEach((o, k) => (results[job.policy]![job.from + k] = o));
+        if ((remaining[job.policy]! -= outcomes.length) === 0) onRuleDone(job.policy);
+        feed();
+      });
+      worker.on("error", reject);
+      worker.on("exit", () => {
+        if (--active === 0) resolve();
+      });
+      feed();
+    }
+  });
+  return results;
+}
+
+async function runPolicies() {
+  const runs = Number(opt("runs", "200"));
+  const floor = Number(opt("floor", "24"));
+  const workers = Number(opt("workers", String(Math.max(1, availableParallelism() - 1))));
+  const policies = buildPolicies(floor);
 
   console.log(
     `PART 2: full runs. ${runs} runs per rule (starter decks rotate, same seeds for every rule), floor ${floor} tiles unless stated.\n` +
@@ -312,18 +399,16 @@ function runPolicies() {
   );
 
   const start = performance.now();
-  const results = new Map<string, Outcome[]>();
-  for (const policy of policies) {
-    const outcomes: Outcome[] = [];
-    for (let i = 0; i < runs; i++) outcomes.push(simulateRun(policy, i));
-    results.set(policy.name, outcomes);
-    console.log(`  ${pad(policy.name, 28)} ${((performance.now() - start) / 1000).toFixed(0)}s elapsed`);
-  }
+  console.log(`  ${workers > 1 ? `${workers} worker threads` : "1 thread"}`);
+  const all = await playAll(policies, runs, floor, workers, (p) =>
+    console.log(`  ${pad(policies[p]!.name, 28)} done at ${((performance.now() - start) / 1000).toFixed(0)}s`),
+  );
+  const results = new Map(policies.map((p, i) => [p.name, all[i]!]));
   console.log();
 
   const baseline = results.get("no thinning")!;
   const rows: (string | number)[][] = [
-    ["rule", "levels cleared", "vs none", "round 4+", "round 6+", "wins", "final deck", "cuts/run", "coins on cuts", "stuck"],
+    ["rule", "levels cleared", "vs none", `round ${LAST_ROUND - 1}+`, `round ${LAST_ROUND}`, "wins", "final deck", "cuts/run", "coins on cuts", "stuck"],
   ];
   for (const policy of policies) {
     const o = results.get(policy.name)!;
@@ -334,8 +419,8 @@ function runPolicies() {
       policy.name,
       fmt(mean(o.map((x) => x.levelsCleared)), 2),
       policy.name === "no thinning" ? "" : `${dMean >= 0 ? "+" : ""}${fmt(dMean, 2)} (±${fmt(se, 2)})`,
-      pct(mean(o.map((x) => (x.roundReached >= 4 ? 1 : 0)))),
-      pct(mean(o.map((x) => (x.roundReached >= 6 ? 1 : 0)))),
+      pct(mean(o.map((x) => (x.roundReached >= LAST_ROUND - 1 ? 1 : 0)))),
+      pct(mean(o.map((x) => (x.roundReached >= LAST_ROUND ? 1 : 0)))),
       pct(mean(o.map((x) => (x.won ? 1 : 0)))),
       fmt(mean(o.map((x) => x.finalDeck)), 1),
       fmt(mean(o.map((x) => x.tally.removals)), 1),
@@ -355,5 +440,8 @@ function runPolicies() {
   console.log(`\n${((performance.now() - start) / 1000).toFixed(0)}s`);
 }
 
-if (MODE === "curve" || MODE === "both") runCurve();
-if (MODE === "runs" || MODE === "both") runPolicies();
+if (!isMainThread) serveJobs();
+else {
+  if (MODE === "curve" || MODE === "both") runCurve();
+  if (MODE === "runs" || MODE === "both") await runPolicies();
+}

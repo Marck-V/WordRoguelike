@@ -162,10 +162,12 @@ export function ClearedPanel({ kind, score, targetScore, reward, leftoverLabel, 
         <dd>◎ {reward.submissionsLeft}</dd>
         <dt>Overkill</dt>
         <dd>◎ {reward.overkill}</dd>
-        {reward.relics > 0 && (
+        {reward.relics !== 0 && (
           <>
             <dt>Relics</dt>
-            <dd>◎ {reward.relics}</dd>
+            <dd className={reward.relics < 0 ? "text-bad" : undefined}>
+              {reward.relics < 0 ? `−◎ ${-reward.relics}` : `◎ ${reward.relics}`}
+            </dd>
           </>
         )}
         <dt className="border-t border-tile-border pt-1 font-semibold">Earned</dt>

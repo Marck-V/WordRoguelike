@@ -46,10 +46,13 @@ interface RelicBarProps {
   /** Changes whenever a new word is scored, to replay the trigger animation. */
   triggerKey: number;
   onSell?: (index: number) => void;
+  /** Negative when getting rid of the relic costs coins. */
   sellPrice?: (id: string) => number;
+  /** Coins on hand, to grey out a removal the player can't pay for. */
+  currency?: number;
 }
 
-export function RelicBar({ relics, slots, triggered, triggerKey, onSell, sellPrice }: RelicBarProps) {
+export function RelicBar({ relics, slots, triggered, triggerKey, onSell, sellPrice, currency = Infinity }: RelicBarProps) {
   return (
     // In play, all slots fit one row even on a 375px phone; in the shop, Sell buttons need room to wrap.
     <section aria-label="Relics" className={onSell ? "flex flex-wrap gap-2" : "grid grid-cols-5 gap-1.5"}>
@@ -78,10 +81,13 @@ export function RelicBar({ relics, slots, triggered, triggerKey, onSell, sellPri
             {onSell && sellPrice && (
               <button
                 onClick={() => onSell(i)}
-                className="ml-2 rounded bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium text-muted hover:text-text"
-                aria-label={`Sell ${relic.name} for ${sellPrice(id)} coins`}
+                disabled={currency + sellPrice(id) < 0}
+                className="ml-2 rounded bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium text-muted hover:text-text disabled:opacity-40"
+                aria-label={
+                  sellPrice(id) < 0 ? `Pay ${-sellPrice(id)} coins to get rid of ${relic.name}` : `Sell ${relic.name} for ${sellPrice(id)} coins`
+                }
               >
-                Sell ◎{sellPrice(id)}
+                {sellPrice(id) < 0 ? `Pay ◎${-sellPrice(id)}` : `Sell ◎${sellPrice(id)}`}
               </button>
             )}
             <div className="pointer-events-none absolute left-1/2 top-full z-10 mt-1 hidden w-48 -translate-x-1/2 rounded-md bg-text p-2 text-[11px] font-normal text-bg shadow-lg group-hover:block">

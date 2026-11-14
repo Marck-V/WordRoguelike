@@ -1,15 +1,18 @@
 "use client";
 
+import { useState } from "react";
 import { motion } from "motion/react";
 import {
   bossForRound,
   bossRule,
   DECK_CONSUMABLES,
+  deckRemoveCost,
   deckSellPrice,
   getBoss,
   getPack,
   getRelic,
   LEVEL_KINDS,
+  removeBlocked,
   TILE_MOD_INFO,
   tilePoints,
   tileSpecPoints,
@@ -162,6 +165,12 @@ export function DeckShopView({ run, act }: { run: DeckRunState; act(action: Deck
         <span className="text-sm text-muted">Every tile you add makes the rest rarer to draw</span>
       </div>
 
+      {(shop.arrivalCoins ?? 0) > 0 && (
+        <p className="rounded-lg bg-good/15 px-3 py-2 text-sm">
+          Your relics paid <b>◎{shop.arrivalCoins}</b> when you arrived.
+        </p>
+      )}
+
       {pack && (
         <PackChoice
           name={getPack(shop.openPackId ?? undefined).name}
@@ -199,7 +208,7 @@ export function DeckShopView({ run, act }: { run: DeckRunState; act(action: Deck
         </ActionButton>
       </div>
 
-      <DeckList deck={run.deck} />
+      <DeckList run={run} cutting={pack === null} onCut={(tileId) => act({ type: "remove-tile", tileId })} />
 
       <div className="flex flex-col gap-2 rounded-xl bg-surface p-3">
         <h3 className="text-xs uppercase tracking-wide text-muted">
@@ -212,6 +221,7 @@ export function DeckShopView({ run, act }: { run: DeckRunState; act(action: Deck
           triggerKey={0}
           onSell={(index) => act({ type: "sell-relic", index })}
           sellPrice={deckSellPrice}
+          currency={run.currency}
         />
         <h3 className="mt-2 text-xs uppercase tracking-wide text-muted">Consumables</h3>
         <ConsumableBar items={run.consumables} slots={consumableSlots} />
@@ -254,24 +264,67 @@ function PackChoice({ name, pack, onPick, onSkip }: { name: string; pack: TileSp
   );
 }
 
-/** The whole deck, sorted, so players can see what an addition would dilute. */
-function DeckList({ deck }: { deck: Tile[] }) {
-  const sorted = deck.slice().sort((a, b) => a.text.localeCompare(b.text) || a.id - b.id);
+const tileLabel = (tile: Tile) =>
+  `${tile.mod === "wildcard" ? `${tile.text.length}-letter wild tile` : tile.text}, ${tilePoints(tile)} points${tile.mod ? `, ${tile.mod}` : ""}`;
+
+/**
+ * The whole deck, sorted, so players can see what an addition would dilute.
+ * Also where tiles get cut: pick one, then confirm. Each cut makes the next dearer for the rest of the run.
+ */
+function DeckList({ run, cutting, onCut }: { run: DeckRunState; cutting: boolean; onCut(tileId: number): void }) {
+  const [picked, setPicked] = useState<number | null>(null);
+  const sorted = run.deck.slice().sort((a, b) => a.text.localeCompare(b.text) || a.id - b.id);
+  const cost = deckRemoveCost(run);
+  const step = withShopDefaults(run.config.shop).removeCostStep;
+  const blocked = removeBlocked(run);
+  const canCut = cutting && blocked === null;
+  const pickedTile = run.deck.find((t) => t.id === picked) ?? null;
+
   return (
     <details className="rounded-xl bg-surface p-3">
-      <summary className="cursor-pointer text-xs uppercase tracking-wide text-muted">Your deck ({deck.length} tiles)</summary>
+      <summary className="cursor-pointer text-xs uppercase tracking-wide text-muted">
+        Your deck ({run.deck.length} tiles) · cut a tile ◎{cost}
+      </summary>
+      <p className="mt-2 text-xs text-muted">
+        {blocked === "deck-too-small"
+          ? `Your deck is at the ${withShopDefaults(run.config.shop).minDeckSize}-tile minimum.`
+          : `Pick a tile to cut it for good. Each cut costs ◎${step} more than the last, for the rest of the run.`}
+      </p>
+      {pickedTile && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border-2 border-bad/50 bg-bad/10 p-2 text-sm">
+          <span className="flex-1">
+            Cut <b>{pickedTile.mod === "wildcard" ? "this wild tile" : pickedTile.text.toUpperCase()}</b> for ◎{cost}? The next cut will cost ◎{cost + step}.
+          </span>
+          <ActionButton onClick={() => setPicked(null)}>Keep</ActionButton>
+          <button
+            type="button"
+            onClick={() => {
+              onCut(pickedTile.id);
+              setPicked(null);
+            }}
+            disabled={!canCut}
+            className="h-11 rounded-lg bg-bad px-4 font-semibold text-white disabled:opacity-40"
+          >
+            {blocked === "too-expensive" ? `Need ◎${cost}` : `Cut ◎${cost}`}
+          </button>
+        </div>
+      )}
       <div className="mt-2 grid grid-cols-6 gap-1.5 sm:grid-cols-8">
         {sorted.map((tile) => (
-          <span
+          <button
             key={tile.id}
-            aria-label={`${tile.mod === "wildcard" ? `${tile.text.length}-letter wild tile` : tile.text}, ${tilePoints(tile)} points${tile.mod ? `, ${tile.mod}` : ""}`}
-            className={`relative grid h-10 place-items-center rounded-md border-2 text-sm font-semibold ${
+            type="button"
+            onClick={() => setPicked(tile.id === picked ? null : tile.id)}
+            disabled={!cutting || blocked === "deck-too-small"}
+            aria-label={`${tileLabel(tile)}. Pick to cut.`}
+            aria-pressed={tile.id === picked}
+            className={`relative grid h-10 place-items-center rounded-md border-2 text-sm font-semibold disabled:cursor-default ${
               tile.mod ? MOD_STYLE[tile.mod] : "border-tile-border bg-tile"
-            }`}
+            } ${tile.id === picked ? "ring-2 ring-bad" : "enabled:hover:border-bad"}`}
           >
             <TileText tile={tile} wholeWild />
             <span className="absolute bottom-0 right-0.5 text-[9px] font-medium text-muted">{tilePoints(tile)}</span>
-          </span>
+          </button>
         ))}
       </div>
     </details>

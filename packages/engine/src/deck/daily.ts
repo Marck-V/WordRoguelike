@@ -21,7 +21,7 @@ import {
  * pools, relics, tiles. A day's results only rank against the version the day
  * started on, so ship rule changes just after 00:00 UTC.
  */
-export const RULES_VERSION = 1;
+export const RULES_VERSION = 2;
 
 /** The time-limit boss is left out: the server can't check a player's clock. */
 export const DAILY_EXCLUDED_BOSSES: readonly BossId[] = ["time-limit"];
@@ -61,6 +61,8 @@ export function isDeckRunAction(a: unknown): a is DeckRunAction {
     case "pick-pack-tile":
     case "sell-relic":
       return isIndex(action.index);
+    case "remove-tile":
+      return isIndex(action.tileId);
     case "level": {
       const inner = action.action as Record<string, unknown> | null;
       if (typeof inner !== "object" || inner === null) return false;

@@ -4,7 +4,7 @@
 import type { Tile, TargetEntry } from "../board/types";
 import { bossForRound, bossRule, type BossId } from "../bosses";
 import type { Dictionary } from "../dictionary";
-import { getRelic } from "../relics";
+import { getRelic, type RelicDef } from "../relics";
 import { createRng } from "../rng";
 import { LEVEL_KINDS, type LevelKind, type LevelResult, type Reward, type RunSummary } from "../run";
 import { buildStarterDeck, getStarterDeck, type StarterDeckId } from "./deck";
@@ -27,6 +27,7 @@ import {
   type DeckShopConfig,
   type DeckShopState,
   type TileSpec,
+  TILE_MOD_INFO,
 } from "./shop";
 
 export interface DeckRunConfig {
@@ -76,6 +77,8 @@ export interface DeckRunState {
   consumables: DeckConsumableId[];
   shop: DeckShopState | null;
   history: LevelResult[];
+  /** Tiles cut in the shop this run; each makes the next cut dearer. Missing on older saves. */
+  removals?: number;
 }
 
 export type DeckRunAction =
@@ -87,6 +90,8 @@ export type DeckRunAction =
   | { type: "pick-pack-tile"; index: number }
   | { type: "skip-pack" }
   | { type: "sell-relic"; index: number }
+  /** Cuts a tile from the deck for good. */
+  | { type: "remove-tile"; tileId: number }
   | { type: "reroll-shop" }
   | { type: "leave-shop" };
 
@@ -104,8 +109,29 @@ export function deckTarget(config: DeckRunConfig, round: number, kind: LevelKind
   return Math.max(5, Math.round(raw / 5) * 5);
 }
 
-/** Relics sell back for half their price, rounded down. */
-export const deckSellPrice = (relicId: string) => Math.floor(getRelic(relicId).price / 2);
+/** Relics sell back for half their price, rounded down, unless the relic says otherwise (it can cost coins to get rid of). */
+export const deckSellPrice = (relicId: string) => {
+  const relic = getRelic(relicId);
+  return relic.sellPrice ?? Math.floor(relic.price / 2);
+};
+
+/** What the next tile cut costs: it rises with every cut made this run. */
+export function deckRemoveCost(run: Pick<DeckRunState, "config" | "removals">): number {
+  const shop = withShopDefaults(run.config.shop);
+  return shop.removeBaseCost + shop.removeCostStep * (run.removals ?? 0);
+}
+
+/** Why the player can't cut a tile right now, or null if they can. */
+export function removeBlocked(run: DeckRunState): "deck-too-small" | "too-expensive" | null {
+  if (run.deck.length <= withShopDefaults(run.config.shop).minDeckSize) return "deck-too-small";
+  if (deckRemoveCost(run) > run.currency) return "too-expensive";
+  return null;
+}
+
+/** Coins a set of relics pays from one hook. */
+function relicCoins(relics: readonly string[], pay: (relic: RelicDef) => { coins?: number } | undefined): number {
+  return relics.reduce((sum, id) => sum + (pay(getRelic(id))?.coins ?? 0), 0);
+}
 
 type LevelInputs = Pick<DeckRunState, "seed" | "config" | "round" | "kindIndex" | "deck" | "relics">;
 
@@ -169,17 +195,16 @@ function settleRun(run: DeckRunState, dict: Dictionary): DeckRunState {
   return finishLevelIfOver(run, settleHandLevel(run.level, dict, canRescue));
 }
 
-export function computeDeckReward(config: DeckRunConfig, kind: LevelKind, level: HandLevelState): Reward {
+export function computeDeckReward(config: DeckRunConfig, kind: LevelKind, level: HandLevelState, deckSize = 0): Reward {
   const clear = config.clearReward[kind];
   const submissionsLeft = level.playsLeft * config.rewardPerPlayLeft;
   // Runs saved before this setting existed fall back to the default.
   const perCoin = config.overkillPointsPerCoin ?? DEFAULT_DECK_RUN.overkillPointsPerCoin;
   const overkill = Math.max(0, Math.floor((level.score - level.targetScore) / perCoin));
-  const relics = level.relics.reduce(
-    (sum, id) => sum + (getRelic(id).onLevelEnd?.({ submissionsLeft: level.playsLeft }).coins ?? 0),
-    0,
-  );
-  return { clear, submissionsLeft, overkill, relics, total: clear + submissionsLeft + overkill + relics };
+  // Coins relics earned during the level, plus their level-end pay (which can be a cost).
+  const relics =
+    (level.coinsEarned ?? 0) + relicCoins(level.relics, (r) => r.onLevelEnd?.({ submissionsLeft: level.playsLeft, deckSize }));
+  return { clear, submissionsLeft, overkill, relics, total: Math.max(0, clear + submissionsLeft + overkill + relics) };
 }
 
 function bestWord(level: HandLevelState): LevelResult["bestWord"] {
@@ -193,7 +218,7 @@ function bestWord(level: HandLevelState): LevelResult["bestWord"] {
 function finishLevelIfOver(run: DeckRunState, level: HandLevelState): DeckRunState {
   if (level.status === "playing") return { ...run, level };
   const kind = deckLevelKind(run);
-  const reward = level.status === "won" ? computeDeckReward(run.config, kind, level) : null;
+  const reward = level.status === "won" ? computeDeckReward(run.config, kind, level, run.deck.length) : null;
   const result: LevelResult = {
     round: run.round,
     kind,
@@ -289,7 +314,13 @@ export function deckRunReducer(run: DeckRunState, action: DeckRunAction, ctx: De
     case "continue": {
       if (run.phase !== "cleared") return run;
       if (isFinalLevel(run)) return { ...run, phase: "won" };
-      return { ...run, phase: "shop", shop: openShop(run, ctx, 0) };
+      const arrivalCoins = relicCoins(run.relics, (r) => r.onShopEnter?.({ currency: run.currency }));
+      return {
+        ...run,
+        phase: "shop",
+        currency: run.currency + arrivalCoins,
+        shop: { ...openShop(run, ctx, 0), arrivalCoins },
+      };
     }
 
     case "buy": {
@@ -305,7 +336,11 @@ export function deckRunReducer(run: DeckRunState, action: DeckRunAction, ctx: De
       switch (offer.kind) {
         case "relic":
           if (run.relics.length >= slots.relicSlots) return run;
-          return { ...next, relics: [...run.relics, offer.id] };
+          return {
+            ...next,
+            relics: [...run.relics, offer.id],
+            currency: next.currency + (getRelic(offer.id).onBuy?.().coins ?? 0),
+          };
         case "consumable":
           if (run.consumables.length >= slots.consumableSlots) return run;
           return { ...next, consumables: [...run.consumables, offer.id] };
@@ -344,11 +379,25 @@ export function deckRunReducer(run: DeckRunState, action: DeckRunAction, ctx: De
 
     case "sell-relic": {
       const id = run.relics[action.index];
-      if (run.phase !== "shop" || !id) return run;
+      // A relic that costs coins to get rid of needs those coins on hand.
+      if (run.phase !== "shop" || !id || run.currency + deckSellPrice(id) < 0) return run;
       return {
         ...run,
         relics: run.relics.filter((_, i) => i !== action.index),
         currency: run.currency + deckSellPrice(id),
+      };
+    }
+
+    case "remove-tile": {
+      const tile = run.deck.find((t) => t.id === action.tileId);
+      if (run.phase !== "shop" || run.shop?.openPack || !tile || removeBlocked(run)) return run;
+      const upgradePrice = tile.mod && tile.mod !== "cursed" ? TILE_MOD_INFO[tile.mod].extraPrice : 0;
+      const refund = relicCoins(run.relics, (r) => r.onTileRemoved?.({ tile, upgradePrice }));
+      return {
+        ...run,
+        deck: run.deck.filter((t) => t.id !== tile.id),
+        currency: run.currency - deckRemoveCost(run) + refund,
+        removals: (run.removals ?? 0) + 1,
       };
     }
 

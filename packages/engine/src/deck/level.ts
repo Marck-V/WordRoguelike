@@ -57,6 +57,8 @@ export interface HandLevelState {
   peeksLeft?: number;
   /** Glass tiles that broke; the run removes them from the deck. */
   destroyed: number[];
+  /** Coins relics earned during the level, paid with its reward. Missing on older saves. */
+  coinsEarned?: number;
   selected: number[];
   targetScore: number;
   score: number;
@@ -125,6 +127,7 @@ export function createHandLevel({ deck, targetScore, relics, boss, rng, config =
     hidden,
     peeksLeft: boss === "face-down" ? BOSS_PARAMS.peeksPerPlay : 0,
     destroyed: [],
+    coinsEarned: 0,
     selected: [],
     targetScore,
     score: 0,
@@ -212,9 +215,10 @@ export function scoreHandWord(state: HandLevelState, tileIds: readonly number[],
   for (const id of tileIds) base += tilePoints(state.tiles[id]!);
   steps.push({ source: "tiles", kind: "base", value: base });
 
+  const goldCounts = !state.relics.some((r) => getRelic(r).disablesGoldPoints);
   for (const id of tileIds) {
     const tile = state.tiles[id]!;
-    if (tile.mod === "gold") {
+    if (tile.mod === "gold" && goldCounts) {
       const extra = tilePoints(tile);
       bonus += extra;
       steps.push({ source: "gold", kind: "bonus", value: extra });
@@ -369,8 +373,13 @@ export function handLevelReducer(state: HandLevelState, action: HandLevelAction,
           createRng("glass", id, state.targetScore, state.played.length, state.spent.length, state.score).next() < GLASS_BREAK_CHANCE,
       );
       const next = { ...state, ...spend(state, sel) };
+      const coins = state.relics.reduce(
+        (sum, r) => sum + (getRelic(r).onWordPlayed?.({ tileIds: sel, tiles: state.tiles, broken: glass }).coins ?? 0),
+        0,
+      );
       return {
         ...next,
+        coinsEarned: (state.coinsEarned ?? 0) + coins,
         score: total,
         playsLeft,
         played: [...state.played, { word, tileIds: sel, score }],

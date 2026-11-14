@@ -13,7 +13,7 @@ import { board, dict, lastTotal, level, submit } from "./fixtures";
 describe("relics", () => {
   it("every relic has a unique id and a hook", () => {
     expect(new Set(RELICS.map((r) => r.id)).size).toBe(RELICS.length);
-    for (const r of RELICS) expect(r.onWordScored ?? r.onLevelStart ?? r.onLevelEnd).toBeDefined();
+    for (const r of RELICS) expect(r.onWordScored ?? r.onLevelStart ?? r.onLevelEnd ?? r.onWordPlayed ?? r.onShopEnter ?? r.onTileRemoved ?? r.onBuy).toBeDefined();
   });
 
   // [relic, tiles to submit, expected total]

@@ -41,6 +41,16 @@ export interface WordEffect {
 
 export interface LevelContext {
   submissionsLeft: number;
+  /** Tiles in the deck (deck mode). */
+  deckSize?: number;
+}
+
+/** A word that was just played in deck mode, after scoring. */
+export interface PlayContext {
+  tileIds: readonly number[];
+  tiles: Readonly<Record<number, Tile>>;
+  /** Glass tiles in the word that broke. */
+  broken: readonly number[];
 }
 
 export interface RelicDef {
@@ -54,10 +64,28 @@ export interface RelicDef {
   /** `submissions` means extra plays in deck mode. */
   onLevelStart?(): { submissions?: number; discards?: number; handSize?: number };
   onWordScored?(ctx: WordContext): WordEffect | null;
+  /** Coins can be negative (a running cost). The level's total reward never drops below 0. */
   onLevelEnd?(ctx: LevelContext): { coins?: number };
+
+  // Deck-mode economy hooks.
+  /** Coins earned during a level, paid with the level's reward. */
+  onWordPlayed?(ctx: PlayContext): { coins?: number };
+  /** Runs on arrival at the shop, after the level's reward is paid. */
+  onShopEnter?(ctx: { currency: number }): { coins?: number };
+  /** Runs when a tile is cut from the deck in the shop. `upgradePrice` is what its upgrade added to its price. */
+  onTileRemoved?(ctx: { tile: Tile; upgradePrice: number }): { coins?: number };
+  /** Coins paid out the moment the relic is bought. */
+  onBuy?(): { coins?: number };
+  /** Overrides the usual sell price (half the price). Negative means selling costs coins. */
+  sellPrice?: number;
+  /** Gold tiles no longer count double while this relic is held. */
+  disablesGoldPoints?: boolean;
 }
 
 const VOWELS = new Set(["a", "e", "i", "o", "u"]);
+
+/** Deck tiles above this count earn the Landlord rent. */
+export const LANDLORD_BASE_DECK = 40;
 
 export const RELICS: readonly RelicDef[] = [
   {
@@ -210,6 +238,64 @@ export const RELICS: readonly RelicDef[] = [
       const heavy = tileIds.filter((id) => /[fhvwykjxqz]/.test(tiles[id]!.text)).length;
       return heavy > 0 ? { bonus: heavy * 6 } : null;
     },
+  },
+  // ---------- coins ----------
+  {
+    id: "piggy-bank",
+    name: "Piggy Bank",
+    description: "On reaching the shop, +1 coin for every 5 coins you hold (up to +5).",
+    rarity: "common",
+    price: 4,
+    modes: ["deck"],
+    onShopEnter: ({ currency }) => ({ coins: Math.min(5, Math.floor(currency / 5)) }),
+  },
+  {
+    id: "landlord",
+    name: "Landlord",
+    description: `+1 coin at the end of each level for every 4 tiles your deck has above ${LANDLORD_BASE_DECK}.`,
+    rarity: "uncommon",
+    price: 5,
+    modes: ["deck"],
+    onLevelEnd: ({ deckSize = 0 }) => ({ coins: Math.floor(Math.max(0, deckSize - LANDLORD_BASE_DECK) / 4) }),
+  },
+  {
+    id: "scrap-dealer",
+    name: "Scrap Dealer",
+    description: "Cutting an upgraded tile refunds what its upgrade cost (gold 2, glass 1, wild 4).",
+    rarity: "common",
+    price: 3,
+    modes: ["deck"],
+    onTileRemoved: ({ upgradePrice }) => ({ coins: upgradePrice }),
+  },
+  {
+    id: "insurance-policy",
+    name: "Insurance Policy",
+    description: "+3 coins each time a glass tile breaks.",
+    rarity: "common",
+    price: 3,
+    modes: ["deck"],
+    onWordPlayed: ({ broken }) => ({ coins: broken.length * 3 }),
+  },
+  {
+    id: "gold-standard",
+    name: "Gold Standard",
+    description: "Each gold tile in a played word earns +1 coin, but gold tiles no longer count double.",
+    rarity: "uncommon",
+    price: 5,
+    modes: ["deck"],
+    disablesGoldPoints: true,
+    onWordPlayed: ({ tileIds, tiles }) => ({ coins: tileIds.filter((id) => tiles[id]!.mod === "gold").length }),
+  },
+  {
+    id: "loan-shark",
+    name: "Loan Shark",
+    description: "Pays 12 coins when bought. Every level after pays 3 coins less. Getting rid of it costs 6 coins.",
+    rarity: "rare",
+    price: 2,
+    modes: ["deck"],
+    onBuy: () => ({ coins: 12 }),
+    onLevelEnd: () => ({ coins: -3 }),
+    sellPrice: -6,
   },
 ];
 
