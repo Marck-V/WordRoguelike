@@ -8,6 +8,6 @@ const src = join(root, "..", "..", "packages", "words", "data");
 const dest = join(root, "public", "data");
 
 mkdirSync(dest, { recursive: true });
-for (const name of ["accept.txt", "common.txt", "targets.json", "meta.json", "blocklist.txt"]) {
+for (const name of ["accept.txt", "common.txt", "targets.json", "meta.json"]) {
   cpSync(join(src, name), join(dest, name));
 }

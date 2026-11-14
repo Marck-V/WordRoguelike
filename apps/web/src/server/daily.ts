@@ -42,7 +42,7 @@ async function challengeFor(deps: Deps, date: string): Promise<Challenge> {
 const sameRules = (deps: Deps, c: Challenge) => c.rulesVersion === RULES_VERSION && c.dictVersion === deps.words.dictVersion;
 
 export async function createPlayer(deps: Deps, body: unknown): Promise<ApiResult> {
-  const checked = checkName((body as { name?: unknown } | null)?.name, deps.words.blocklist);
+  const checked = checkName((body as { name?: unknown } | null)?.name);
   if (!checked.ok) return fail(400, checked.error);
   const { id, token, tokenHash } = newCredentials();
   await deps.store.createPlayer({ id, name: checked.name, tokenHash });
@@ -50,7 +50,7 @@ export async function createPlayer(deps: Deps, body: unknown): Promise<ApiResult
 }
 
 export async function renamePlayer(deps: Deps, player: Player, body: unknown): Promise<ApiResult> {
-  const checked = checkName((body as { name?: unknown } | null)?.name, deps.words.blocklist);
+  const checked = checkName((body as { name?: unknown } | null)?.name);
   if (!checked.ok) return fail(400, checked.error);
   await deps.store.renamePlayer(player.id, checked.name);
   return ok({ name: checked.name });

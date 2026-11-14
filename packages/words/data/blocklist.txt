@@ -1,2 +1,5 @@
 # One word per line. Words listed here are never used as hidden targets.
 # They are still accepted if a player finds them.
+# The build also leaves out every word in the LDNOOBW English list (the
+# naughty-words package) and anything the obscenity matcher flags, so this
+# file is only for extra words those miss.

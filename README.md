@@ -65,6 +65,8 @@ The hard part of the game is splitting words into tiles so that tiles from *diff
 2. **Fragment value:** every common word can be cut into 1–4 fragments of 2–4 letters in several ways. Counting every cut equally over-credits arbitrary chunks (`ng` would beat `ing`). Instead, an EM-fitted unigram segmentation model spreads each word's credit across its splits by likelihood, so value concentrates on chunks that recur naturally (`ing`, `tion`, `er`).
 3. **Candidate splits:** each target word (8–16 letters, at least 3 legal splits, not a plural) is scored on every legal 4-way split. The score sums the log of each fragment's value, plus extra weight on the weakest fragment so one junk chunk can't ride on three good ones. Each word keeps up to 8 varied candidates.
 
+Offensive words never become targets: the build leaves out the LDNOOBW English list (via `naughty-words`), anything obscenity flags, and `data/blocklist.txt`. Players can still play those words if they find them.
+
 The rules are strict: fragments are 2–4 letters, every fragment contains a vowel (`th`, `sk` and `ll` read as noise), and no fragment repeats within a word.
 
 **At runtime** (`packages/engine/src/board`):
@@ -99,7 +101,7 @@ One deck-mode run per UTC day, the same for everyone, with a leaderboard.
 - **Scoring:** when the run ends, the browser sends the action list. The server replays it (`replayDailyRun` in `packages/engine/src/deck/daily.ts`), and only a finished run counts. Ranking is levels cleared, then total score, then who finished first.
 - **No time-limit boss:** the server can't check a player's clock, so the daily leaves that boss out.
 - **Rule changes:** each day locks in `RULES_VERSION` (bump it in `daily.ts` whenever scoring, targets, the shop, relics or tiles change) and the dictionary version when its first player starts. Runs replayed under other rules are stored but not ranked, so ship rule changes just after 00:00 UTC.
-- **Players** are anonymous: the browser keeps a random id and a secret token, and the server stores only a hash of the token. Names are 3–16 characters and are checked against `packages/words/data/blocklist.txt`.
+- **Players** are anonymous: the browser keeps a random id and a secret token, and the server stores only a hash of the token. Names are 3–16 characters and are checked with [obscenity](https://github.com/jo3-l/obscenity)'s English set, which sees through leetspeak and spacing but lets innocent names like "Cassandra" through (`apps/web/src/server/names.ts`).
 - **Known limits:** the run state lives in the browser, so someone using devtools can see the draw order and face-down tiles. Clearing browser data gives a new identity.
 
 Without `DATABASE_URL`, the API uses an in-memory store, so `npm run dev` works with no database (the leaderboard resets when the server restarts).

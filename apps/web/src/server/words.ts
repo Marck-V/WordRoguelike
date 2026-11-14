@@ -9,7 +9,6 @@ export const DEFAULT_DATA_DIR = join(process.cwd(), "public", "data");
 export interface ServerWords {
   ctx: DeckRunContext;
   dictVersion: string;
-  blocklist: ReadonlySet<string>;
 }
 
 const cache = new Map<string, Promise<ServerWords>>();
@@ -20,12 +19,11 @@ export function loadWords(dir: string = DEFAULT_DATA_DIR): Promise<ServerWords> 
     loading = (async () => {
       // next.config.ts lists the word files for bundling, so the tracer needn't follow this path (it would pull in the whole project).
       const read = (name: string) => readFile(/*turbopackIgnore: true*/ join(/*turbopackIgnore: true*/ dir, name), "utf8");
-      const [accept, common, targets, meta, blocklist] = await Promise.all([
+      const [accept, common, targets, meta] = await Promise.all([
         read("accept.txt"),
         read("common.txt"),
         read("targets.json"),
         read("meta.json"),
-        read("blocklist.txt").catch(() => ""),
       ]);
       const { dictVersion } = JSON.parse(meta) as { dictVersion: string };
       return {
@@ -34,7 +32,6 @@ export function loadWords(dir: string = DEFAULT_DATA_DIR): Promise<ServerWords> 
           targets: JSON.parse(targets) as TargetEntry[],
         },
         dictVersion,
-        blocklist: new Set(parseWordList(blocklist).filter((w) => !w.startsWith("#")).map((w) => w.toLowerCase())),
       };
     })();
     cache.set(dir, loading);

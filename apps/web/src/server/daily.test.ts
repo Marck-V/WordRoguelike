@@ -62,8 +62,12 @@ describe("players", () => {
     expect((await createPlayer(deps, { name: "ab" })).status).toBe(400);
     expect((await createPlayer(deps, { name: "<script>" })).status).toBe(400);
     expect((await createPlayer(deps, {})).status).toBe(400);
-    expect(checkName("  Word   Nerd ", new Set())).toEqual({ ok: true, name: "Word Nerd" });
-    expect(checkName("B4dW0rd", new Set(["badword"]))).toEqual({ ok: false, error: "not-allowed" });
+    expect(checkName("  Word   Nerd ")).toEqual({ ok: true, name: "Word Nerd" });
+    // Leetspeak and spacing don't get past the filter...
+    expect(checkName("sh1t head")).toEqual({ ok: false, error: "not-allowed" });
+    expect(checkName("f u c k")).toEqual({ ok: false, error: "not-allowed" });
+    // ...but innocent names that contain a bad word do.
+    for (const ok of ["Cassandra", "Scunthorpe", "Assassin", "Grassy Knoll", "Dickens"]) expect(checkName(ok)).toMatchObject({ ok: true });
 
     const { player } = await newPlayer();
     expect((await renamePlayer(deps, player, { name: "Renamed" })).status).toBe(200);
