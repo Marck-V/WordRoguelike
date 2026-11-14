@@ -18,3 +18,4 @@ export * from "./deck/level";
 export * from "./deck/shop";
 export * from "./deck/run";
 export * from "./deck/daily";
+export * from "./deck/hand-words";

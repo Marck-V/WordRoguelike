@@ -223,7 +223,7 @@ function buyTiles(run: DeckRunState, policy: Policy, tally: Tally, rng: ReturnTy
   const candidates: { index: number; price: number; tile: Tile }[] = [];
   run.shop!.offers.forEach((o, index) => {
     if (o?.kind !== "tile") return;
-    const spec: TileSpec = { text: o.text, mod: o.mod, wildIndex: o.wildIndex };
+    const spec: TileSpec = { text: o.text, mod: o.mod };
     candidates.push({ index, price: o.price, tile: { id: -1 - candidates.length, ...spec } });
   });
   if (candidates.length > 0) {

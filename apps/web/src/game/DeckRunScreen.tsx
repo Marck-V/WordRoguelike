@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   deckLevelKind,
-  enumerateWords,
+  handWordPaths,
   getStarterDeck,
   LEVEL_KINDS,
   bestHandWord,
@@ -394,13 +394,12 @@ function DeckDebugPanel({ run }: { run: DeckRunState }) {
   const dict = useGame((s) => s.ctx!.dict);
   const { level } = run;
   const options = useMemo(() => {
-    const texts = level.hand.map((id) => level.tiles[id]!.text);
-    return [...enumerateWords(texts, dict, 4)]
-      .map(([word, paths]) => {
-        const best = Math.max(...paths.map((p) => scoreHandWord(level, p.map((i) => level.hand[i]!), word).score.total));
-        return { word, best };
-      })
-      .sort((a, b) => b.best - a.best);
+    // Wild tiles can spell thousands of words per order; a few per order keeps the list readable.
+    const best = new Map<string, number>();
+    for (const { tileIds, words } of handWordPaths(level.tiles, level.hand, dict, 4, 3)) {
+      for (const word of words) best.set(word, Math.max(best.get(word) ?? 0, scoreHandWord(level, tileIds, word).score.total));
+    }
+    return [...best].map(([word, score]) => ({ word, best: score })).sort((a, b) => b.best - a.best);
   }, [level, dict]);
   return (
     <details className="rounded-xl bg-surface p-4 text-sm">

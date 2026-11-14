@@ -5,8 +5,8 @@
 // behave exactly as in the game.
 import {
   deckRunReducer,
-  enumerateWords,
   handLevelReducer,
+  handWordPaths,
   scoreHandWord,
   tilePoints,
   type DeckRunContext,
@@ -24,23 +24,27 @@ export interface HandOption {
   score: number;
 }
 
-/** Every word the visible tiles in hand can spell, each with its best-scoring tile order. */
+/**
+ * Words the bot weighs per tile order. Wild tiles can spell thousands of words
+ * per order; a sample is enough, since only relics make one wild word score
+ * differently from another, and the game itself plays the best one.
+ */
+const WILD_WORDS_PER_PATH = 25;
+
+/** Every word the visible tiles in hand can spell, each with its best-scoring tile order. Wild tiles count as any letters. */
 export function handOptions(level: HandLevelState, dict: Dictionary): HandOption[] {
   // Face-down tiles are unknown to a real player, so the bot can't plan around them.
   const visible = level.hand.filter((id) => !level.hidden.includes(id));
-  const texts = visible.map((id) => level.tiles[id]!.text);
-  const out: HandOption[] = [];
-  for (const [word, paths] of enumerateWords(texts, dict, level.config.tileMult.length - 1)) {
-    let best: HandOption | null = null;
-    for (const path of paths) {
-      if (level.boss === "no-singles" && path.length === 1) continue;
-      const tileIds = path.map((i) => visible[i]!);
+  const best = new Map<string, HandOption>();
+  for (const { tileIds, words } of handWordPaths(level.tiles, visible, dict, level.config.tileMult.length - 1, WILD_WORDS_PER_PATH)) {
+    if (level.boss === "no-singles" && tileIds.length === 1) continue;
+    for (const word of words) {
       const score = scoreHandWord(level, tileIds, word).score.total;
-      if (!best || score > best.score) best = { tileIds, word, score };
+      const prev = best.get(word);
+      if (!prev || score > prev.score) best.set(word, { tileIds, word, score });
     }
-    if (best) out.push(best);
   }
-  return out;
+  return [...best.values()];
 }
 
 const select = (ids: readonly number[]): HandLevelAction[] => ids.map((tileId) => ({ type: "select", tileId }));
@@ -131,21 +135,20 @@ export function tileUsefulness(
 ): Map<number, number> {
   const ids = deck.map((t) => t.id);
   const byId = new Map(deck.map((t) => [t.id, t]));
+  const tilesById = Object.fromEntries(deck.map((t) => [t.id, t]));
   const appear = new Map<number, number>();
   const credit = new Map<number, number>();
 
   for (let s = 0; s < opts.samples; s++) {
     const hand = opts.rng.shuffle(ids).slice(0, opts.handSize);
-    const texts = hand.map((id) => byId.get(id)!.text);
-    const options: { ids: number[]; score: number }[] = [];
-    for (const paths of enumerateWords(texts, dict, 4).values()) {
-      let best: { ids: number[]; score: number } | null = null;
-      for (const path of paths) {
-        const score = path.reduce((n, i) => n + modPoints(byId.get(hand[i]!)!), 0) * MULT[path.length]!;
-        if (!best || score > best.score) best = { ids: path.map((i) => hand[i]!), score };
-      }
-      if (best) options.push(best);
+    // Without relics a word's score doesn't depend on which word a wild tile becomes, so one word per order will do.
+    const best = new Map<string, { ids: number[]; score: number }>();
+    for (const { tileIds, words } of handWordPaths(tilesById, hand, dict, 4, 1)) {
+      const score = tileIds.reduce((n, id) => n + modPoints(byId.get(id)!), 0) * MULT[tileIds.length]!;
+      const prev = best.get(words[0]!);
+      if (!prev || score > prev.score) best.set(words[0]!, { ids: tileIds, score });
     }
+    const options = [...best.values()];
     options.sort((a, b) => b.score - a.score);
     for (const id of hand) appear.set(id, (appear.get(id) ?? 0) + 1);
     for (const o of options.slice(0, 3)) for (const id of o.ids) credit.set(id, (credit.get(id) ?? 0) + o.score);
