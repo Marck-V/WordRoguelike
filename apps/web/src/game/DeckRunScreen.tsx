@@ -16,6 +16,7 @@ import {
   type HandLevelAction,
   type HandLevelState,
   type HandRejectReason,
+  type Tile,
 } from "@wr/engine";
 import { DailyResult } from "./Daily";
 import { DeckShopView } from "./DeckShopView";
@@ -368,20 +369,31 @@ function Pips({ count, total, className, label }: { count: number; total: number
 
 /** What's left to draw, without revealing the order: lets players plan discards. */
 function DrawPile({ level }: { level: HandLevelState }) {
-  const counts = new Map<string, number>();
+  // Tiles group by letters and upgrade, so a gold "ing" shows apart from a plain one.
+  // Face-down tiles group together as "?", without giving away their letters or upgrade.
+  const groups = new Map<string, { tile: Tile | null; n: number }>();
   for (const id of level.drawPile) {
+    const faceDown = level.hidden.includes(id);
     const tile = level.tiles[id]!;
-    const text = level.hidden.includes(id) ? "?" : tile.mod === "wildcard" ? "?".repeat(tile.text.length) : tile.text;
-    counts.set(text, (counts.get(text) ?? 0) + 1);
+    const key = faceDown ? "?" : `${tile.mod === "wildcard" ? "?".repeat(tile.text.length) : tile.text}|${tile.mod ?? ""}`;
+    const group = groups.get(key);
+    if (group) group.n++;
+    else groups.set(key, { tile: faceDown ? null : tile, n: 1 });
   }
-  const entries = [...counts].sort((a, b) => a[0].localeCompare(b[0]));
+  const entries = [...groups].sort((a, b) => a[0].localeCompare(b[0]));
   return (
     <details className="rounded-xl bg-surface p-4 text-sm">
       <summary className="cursor-pointer text-muted">Draw pile · {level.drawPile.length} tiles left</summary>
       <p className="mt-2 flex flex-wrap gap-1.5">
-        {entries.map(([text, n]) => (
-          <span key={text} className="rounded bg-surface-2 px-1.5 py-0.5 font-medium">
-            {text}
+        {entries.map(([key, { tile, n }]) => (
+          <span
+            key={key}
+            aria-label={`${tile ? `${tile.mod === "wildcard" ? `${tile.text.length}-letter wild tile` : tile.text}${tile.mod && tile.mod !== "wildcard" ? `, ${MOD_LABEL[tile.mod]}` : ""}` : "face-down tile"}${n > 1 ? `, ${n} of them` : ""}`}
+            className={`rounded border px-1.5 py-0.5 font-medium ${
+              !tile ? FACE_DOWN_STYLE : tile.mod ? MOD_STYLE[tile.mod] : "border-transparent bg-surface-2"
+            }`}
+          >
+            {tile ? <TileText tile={tile} /> : "?"}
             {n > 1 && <span className="text-muted"> ×{n}</span>}
           </span>
         ))}
