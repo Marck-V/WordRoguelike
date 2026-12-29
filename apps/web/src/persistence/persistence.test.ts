@@ -95,6 +95,14 @@ describe("save files", () => {
     expect(parsed).toEqual({ ok: true, data, warnings: [] });
   });
 
+  it("preserves appearance preferences and ignores unsupported values", () => {
+    const file = buildSaveFile(data, 99);
+    const settings = { ...data.settings, theme: "light", compactRelics: true, refined: false, grain: 2.5 };
+    expect(parseSaveFile(JSON.stringify({ ...file, settings }))).toMatchObject({ ok: true, data: { settings } });
+    const invalid = { ...data.settings, theme: "night", grain: 20, compactRelics: 1, refined: "yes" };
+    expect(parseSaveFile(JSON.stringify({ ...file, settings: invalid }))).toEqual({ ok: true, data, warnings: [] });
+  });
+
   it("round-trips a deck-mode run in progress", () => {
     const deckData = { ...data, activeRun: { ...data.activeRun, run: createDeckRun(ctx, "export-deck", "gerund") } };
     const parsed = parseSaveFile(JSON.stringify(buildSaveFile(deckData, 1)));

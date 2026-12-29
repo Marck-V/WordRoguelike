@@ -112,6 +112,11 @@ export function parseSaveFile(text: string): ParseResult {
   if (isObject(raw.settings)) {
     if (typeof raw.settings.bossTimeLimits === "boolean") settings.bossTimeLimits = raw.settings.bossTimeLimits;
     if (typeof raw.settings.sound === "boolean") settings.sound = raw.settings.sound;
+    const { theme, compactRelics, refined, grain } = raw.settings;
+    if (theme === "light" || theme === "dark" || theme === "system") settings.theme = theme;
+    if (typeof compactRelics === "boolean") settings.compactRelics = compactRelics;
+    if (typeof refined === "boolean") settings.refined = refined;
+    if (isNumber(grain) && grain >= 0 && grain <= 6) settings.grain = grain;
   }
 
   const unlocks = Array.isArray(raw.unlocks)

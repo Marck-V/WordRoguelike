@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { Icon } from "./Icon";
+import { useGame } from "./store";
 import { DECK_CONSUMABLES, getRelic, type Rarity, type ScoreStep } from "@wr/engine";
 
 export const RARITY_STYLE: Record<Rarity, string> = {
@@ -59,17 +61,19 @@ interface RelicBarProps {
 export function RelicBar({ relics, slots, preview, scored, triggerKey, onSell, sellPrice, currency = Infinity }: RelicBarProps) {
   // Ignore the last recorded play on resume. Preserve engine order even when it differs from slot order.
   const [initialPlay] = useState(triggerKey);
+  const compact = useGame(s => s.save.settings.compactRelics);
+  const [inspected, setInspected] = useState<string | null>(null);
   const effects = triggerKey === initialPlay ? [] : scored?.filter(s => relics.includes(s.source)) ?? [];
   return (
-    // In play, all slots fit one row even on a 375px phone; in the shop, Sell buttons need room to wrap.
-    <section aria-label="Relics" className={onSell ? "flex flex-wrap gap-2" : "grid grid-cols-5 gap-1.5"}>
+    <section aria-label="Relics" className={onSell ? "flex flex-wrap gap-2" :
+      compact || !relics.length ? "grid grid-cols-5 gap-1.5" : "grid grid-cols-3 gap-1.5 min-[420px]:grid-cols-5"}>
       {Array.from({ length: slots }, (_, i) => {
         const id = relics[i];
         if (!id) {
           return (
             <div
               key={`empty-${i}`}
-              className={`h-9 rounded-lg ${onSell ? "min-w-16 flex-1" : "min-w-0"} border border-dashed border-tile-border`}
+              className={`min-h-9 rounded-lg ${onSell ? "min-w-16 flex-1" : "min-w-0"} border border-dashed border-tile-border`}
               aria-label="Empty relic slot"
             />
           );
@@ -82,11 +86,16 @@ export function RelicBar({ relics, slots, preview, scored, triggerKey, onSell, s
             key={index >= 0 ? `${id}-${triggerKey}` : id}
             title={relic.description}
             style={index >= 0 ? { animationDelay: `${index * 200}ms` } : undefined}
-            className={`group relative flex items-center justify-center rounded-lg border-2 bg-surface px-1.5 py-1.5 text-center text-[11px] leading-tight font-semibold ${onSell ? "min-w-16 flex-1" : "min-w-0"} ${
+            className={`relative flex items-center justify-center rounded-lg border-2 bg-surface px-0.5 py-1.5 text-center text-[11px] leading-tight font-semibold ${onSell ? "min-w-32 flex-1" : "min-w-0"} ${
               RARITY_STYLE[relic.rarity]
             } ${index >= 0 ? "animate-relic-pop" : ""} ${highlighted ? "ring-2 ring-accent text-accent" : ""}`}
           >
-            {relic.name}
+            <button type="button" aria-label={relic.name} aria-pressed={inspected === id}
+              onClick={() => setInspected(inspected === id ? null : id)}
+              className="flex min-h-8 w-full flex-col items-center justify-center gap-1 rounded-sm aria-pressed:text-accent">
+              <Icon name={{ relic: id }} size={20} />
+              {(!compact || onSell) && <span className="max-w-full wrap-anywhere">{relic.name}</span>}
+            </button>
             {effects.map((step, j) => step.source === id && (
               <span key={j} aria-hidden style={{ animationDelay: `${j * 200}ms` }}
                 className="bonus-float pointer-events-none absolute inset-x-0 top-0 z-20 rounded bg-surface px-0.5 py-1 text-accent shadow-sm">
@@ -105,12 +114,14 @@ export function RelicBar({ relics, slots, preview, scored, triggerKey, onSell, s
                 {sellPrice(id) < 0 ? `Pay ◎${-sellPrice(id)}` : `Sell ◎${sellPrice(id)}`}
               </button>
             )}
-            <div className="pointer-events-none absolute left-1/2 top-full z-10 mt-1 hidden w-48 -translate-x-1/2 rounded-md bg-text p-2 text-[11px] font-normal text-bg shadow-lg group-hover:block">
-              {relic.description}
-            </div>
           </div>
         );
       })}
+      {inspected && relics.includes(inspected) && (
+        <div className="col-span-full w-full rounded-lg bg-surface-2 px-3 py-2 text-sm" role="status">
+          <b>{getRelic(inspected).name}</b> · {getRelic(inspected).description}
+        </div>
+      )}
     </section>
   );
 }
@@ -145,7 +156,7 @@ export function ConsumableBar({ items, slots, onUse }: ConsumableBarProps) {
             className="h-9 flex-1 rounded-lg border border-accent/50 bg-accent-soft px-2 text-xs font-semibold disabled:opacity-60"
           >
             {onUse ? "Use: " : ""}
-            {item.name}
+            <Icon name="potion" size={15} /> {item.name}
           </button>
         );
       })}

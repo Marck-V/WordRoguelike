@@ -16,7 +16,9 @@ import type { PlayerIdentity } from "@/persistence/types";
 import { API_ERROR_TEXT, ApiError, call } from "./api";
 import { NamePrompt } from "./Daily";
 import { DeckRunScreen } from "./DeckRunScreen";
-import { ActionButton } from "./shared";
+import { ActionButton, CountUp } from "./shared";
+import { useReducedMotion } from "motion/react";
+import { Icon } from "./Icon";
 import { useGame } from "./store";
 import { useRunSounds } from "./useRunSounds";
 
@@ -161,7 +163,7 @@ function Match({ player, code, open, home }: Props & { code: string }) {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [pending, setPending] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<{ text: string; gain: number; cleared: boolean }>();
   const previous = useRef<DuelView["rival"]>(null);
   const queue = useRef<DeckRunAction[]>([]);
   const command = useRef<Record<string, unknown> | null>(null);
@@ -170,7 +172,7 @@ function Match({ player, code, open, home }: Props & { code: string }) {
   useRunSounds(run, sound);
   useEffect(() => {
     if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(""), 4000);
+    const timer = window.setTimeout(() => setNotice(undefined), 3200);
     return () => window.clearTimeout(timer);
   }, [notice]);
   useEffect(() => {
@@ -229,11 +231,17 @@ function Match({ player, code, open, home }: Props & { code: string }) {
         const before = previous.current?.progress,
           after = data.rival?.progress;
         if (before && after) {
-          if (before.phase !== after.phase && after.phase === "lost") setNotice("Opponent eliminated");
-          else if (before.phase !== after.phase && after.phase === "won") setNotice("Opponent completed the run");
-          else if (before.phase === "level" && after.phase === "cleared")
-            setNotice("Opponent cleared the " + after.kind + " level");
-          else if (after.total > before.total) setNotice("Opponent scored +" + (after.total - before.total));
+          const gain = after.total - before.total;
+          const cleared = before.phase === "level" && (after.phase === "cleared" || after.phase === "shop" ||
+            after.phase === "won" || before.kind !== after.kind || before.round !== after.round);
+          let text = "";
+          if (before.phase !== after.phase && after.phase === "lost") text = "Opponent eliminated";
+          else if (before.phase !== after.phase && after.phase === "won") text = "Opponent completed the run";
+          else if (cleared) text = "Opponent cleared the " + before.kind + " level";
+          else if (previous.current?.connected !== data.rival?.connected)
+            text = data.rival?.connected ? "Opponent reconnected" : "Opponent disconnected · Progress saved";
+          else if (gain > 0) text = "Opponent scored +" + gain;
+          if (text) setNotice({ text, gain, cleared });
         }
         previous.current = data.rival;
         setView(data);
@@ -280,6 +288,8 @@ function Match({ player, code, open, home }: Props & { code: string }) {
   }
   const rival = view?.rival;
   const progress = rival?.progress;
+  const reduced = useReducedMotion();
+  const finished = progress?.phase === "won" || progress?.phase === "lost";
   const watching = !!rival?.run && !view?.result;
   const shown = watching ? rival.run : run;
   const invite = location.origin + location.pathname + "?duel=" + code;
@@ -367,26 +377,33 @@ function Match({ player, code, open, home }: Props & { code: string }) {
           </>
         ) : (
           progress && (
-            <section className="rounded-xl border border-tile-border bg-surface px-4 py-2 text-sm tabular-nums">
-              <div className="flex justify-between">
+            <section className={`rounded-xl border border-tile-border bg-surface px-4 py-2 text-sm tabular-nums ${notice?.cleared ? "duel-clear" : ""}`}>
+              <div className="flex flex-wrap items-center justify-between gap-1">
                 <strong>
+                  {!finished && <span aria-hidden className={`mr-2 inline-block h-2 w-2 rounded-full ${rival.connected && !error ? "live-dot bg-good" : "bg-muted"}`} />}
                   {watching ? "Watching " : ""}
                   {view?.opponent}
                 </strong>
-                <span>
-                  {["won", "lost"].includes(progress.phase)
+                <span className="relative">
+                  {notice && notice.gain > 0 && <span aria-hidden key={progress.total} className="bonus-float absolute top-0 right-0 font-semibold text-good">+{notice.gain}</span>}
+                  {finished
                     ? "Finished"
-                    : !rival.connected
+                    : error ? "Reconnecting" : !rival.connected
                       ? "Disconnected"
                       : progress.phase === "shop"
                         ? "Shopping"
                         : progress.phase === "cleared"
                           ? "Cleared"
                           : "Playing"}{" "}
-                  · {progress.total} pts
+                  · {reduced ? progress.total : <CountUp value={progress.total} />} pts
                 </span>
               </div>
-              <progress className="w-full accent-current" max={progress.target} value={progress.score} />
+              <div role="progressbar" aria-label="Opponent level progress" aria-valuemin={0} aria-valuemax={progress.target}
+                aria-valuenow={Math.max(0, Math.min(progress.score, progress.target))} className="my-2 h-2 rounded-full bg-surface-2">
+                <div key={progress.round + progress.kind}
+                  style={{ width: Math.min(100, Math.max(0, 100 * progress.score / progress.target)) + "%" }}
+                  className={`h-full rounded-full motion-safe:transition-[width] motion-safe:duration-500 ${progress.score >= progress.target ? "bg-good" : "bg-accent"}`} />
+              </div>
               <div className="flex flex-wrap justify-between text-xs text-muted">
                 <span>
                   R{progress.round} · {progress.kind} · {progress.score}/{progress.target}
@@ -401,8 +418,8 @@ function Match({ player, code, open, home }: Props & { code: string }) {
                   pts
                 </p>
               )}
-              <div aria-live="polite" className="text-xs text-good">
-                {notice}
+              <div aria-live="polite" className="min-h-4 text-xs text-good">
+                {notice?.text}
               </div>
             </section>
           )
@@ -425,20 +442,32 @@ function Results({ view }: { view: DuelView }) {
   const a = view.run,
     b = view.rival?.run;
   const runs = a && b ? [a, b] : [];
+  const [mine, theirs] = runs.map(summarizeDeckRun);
+  const levels = mine && theirs ? Math.abs(mine.levelsCleared - theirs.levelsCleared) : 0;
+  const points = mine && theirs ? Math.abs(mine.totalScore - theirs.totalScore) : 0;
+  const reduced = useReducedMotion();
+  const win = view.result === "Victory";
   return (
-    <section className={panel + " mb-1"}>
-      <h1 className="text-center text-3xl font-bold">{view.result}</h1>
-      {view.forfeited && <p className="text-center">By forfeit</p>}
+    <section className={panel + " duel-results mb-1"}>
+      <h1 className={`flex items-center justify-center gap-2 text-3xl font-bold ${win ? "text-good" : view.result === "Defeat" ? "text-bad" : ""}`}>
+        <Icon name={win ? "cup" : view.result === "Defeat" ? "boss" : "draw"} size={26} /> {view.result}
+      </h1>
+      <p className="text-center text-sm text-muted">{view.forfeited ? "By forfeit" :
+        levels ? `${levels} level${levels === 1 ? "" : "s"} apart` :
+        points ? `${points} point${points === 1 ? "" : "s"} apart` : "Same progress and score"}</p>
       {runs.length > 0 && (
         <>
           <div className="grid grid-cols-2 gap-3 text-center">
             {runs.map((r, i) => {
               const s = summarizeDeckRun(r);
+              const decisive = !view.forfeited && view.result !== "Draw" && (i === 0) === win;
               return (
                 <div key={i} className="rounded-xl bg-surface-2 p-3 text-sm">
                   <b>{i ? view.opponent : "You"}</b>
-                  <p className="my-2 text-2xl font-bold">{s.totalScore} pts</p>
-                  <p>{s.levelsCleared} levels cleared</p>
+                  <p className={`my-2 text-2xl font-bold tabular-nums ${decisive && !levels ? "text-good" : ""}`}>
+                    {reduced ? s.totalScore : <CountUp from={0} value={s.totalScore} />} pts
+                  </p>
+                  <p className={decisive && levels ? "font-bold text-good" : ""}>{s.levelsCleared} levels cleared</p>
                   <p>{s.wordsFound} words</p>
                   <p>
                     {r.deck.length} tiles · ◎ {s.currencyEarned}

@@ -59,6 +59,10 @@ export const EMPTY_STATS: Stats = {
 };
 
 export interface Settings {
+  theme?: "system" | "light" | "dark";
+  compactRelics?: boolean;
+  refined?: boolean;
+  grain?: number;
   /** Off removes the countdown on time-limit bosses (accessibility). */
   bossTimeLimits: boolean;
   sound: boolean;

@@ -8,6 +8,8 @@ import { DailyCard, DailyLeaderboard, NamePrompt } from "./Daily";
 import { ActionButton } from "./shared";
 import { useGame } from "./store";
 import { Duel } from "./Duel";
+import { Icon } from "./Icon";
+import { RelicBar } from "./Inventory";
 
 type View = "menu" | "decks" | "stats" | "settings" | "leaderboard" | "duel";
 
@@ -38,7 +40,7 @@ function Menu({ onView }: { onView(view: View): void }) {
 
       <div className="flex w-full max-w-xs flex-col gap-2">
         <DailyCard onLeaderboard={() => onView("leaderboard")} />
-        <ActionButton onClick={() => onView("duel")}>Head-to-head · Classic Duel</ActionButton>
+        <ActionButton onClick={() => onView("duel")}><Icon name="duel" /> Head-to-head · Classic Duel</ActionButton>
         {active && (
           <button onClick={continueRun} className="rounded-xl bg-accent px-6 py-3 text-lg font-semibold text-white">
             Continue run
@@ -55,8 +57,8 @@ function Menu({ onView }: { onView(view: View): void }) {
           New run
         </button>
         <div className="grid grid-cols-2 gap-2">
-          <ActionButton onClick={() => onView("stats")}>Stats</ActionButton>
-          <ActionButton onClick={() => onView("settings")}>Settings</ActionButton>
+          <ActionButton onClick={() => onView("stats")}><Icon name="stats" /> Stats</ActionButton>
+          <ActionButton onClick={() => onView("settings")}><Icon name="settings" /> Settings</ActionButton>
         </div>
       </div>
 
@@ -271,6 +273,36 @@ function SettingsView({ onBack }: { onBack(): void }) {
   return (
     <>
       <Header title="Settings" onBack={onBack} />
+
+      <section className="flex flex-col gap-4 rounded-xl bg-surface p-4">
+        <h2 className="text-xs uppercase tracking-wide text-muted">Appearance</h2>
+        <div className="grid grid-cols-3 gap-2" role="group" aria-label="Theme">
+          {(["system", "light", "dark"] as const).map(theme => (
+            <button key={theme} className="appearance-choice capitalize"
+              aria-pressed={(save.settings.theme ?? "system") === theme} onClick={() => updateSettings({ theme })}>
+              {theme}
+            </button>
+          ))}
+        </div>
+        <div className="grid grid-cols-2 gap-2" role="group" aria-label="Background">
+          {[false, true].map(refined => (
+            <button key={String(refined)} className="appearance-choice"
+              aria-pressed={(save.settings.refined ?? true) === refined} onClick={() => updateSettings({ refined })}>
+              {refined ? "Refined" : "Flat"}
+            </button>
+          ))}
+        </div>
+        <label className="flex flex-col gap-2">
+          <span className="flex justify-between">Paper grain <span>{save.settings.refined === false ? "Off" : (save.settings.grain ?? 2) + "%"}</span></span>
+          <input type="range" min="0" max="6" step="0.5" className="accent-[var(--accent)]" value={save.settings.grain ?? 2}
+            disabled={save.settings.refined === false} onChange={e => updateSettings({ grain: e.target.valueAsNumber })} />
+        </label>
+        <label className="flex justify-between">Compact relic icons
+          <input type="checkbox" checked={save.settings.compactRelics ?? false}
+            className="h-5 w-5 accent-[var(--accent)]" onChange={e => updateSettings({ compactRelics: e.target.checked })} />
+        </label>
+        <RelicBar relics={["gerund", "open-vowel", "rule-of-three", "goldsmith", "long-game"]} slots={5} />
+      </section>
 
       <section className="flex flex-col gap-3 rounded-xl bg-surface p-4">
         <h2 className="text-xs uppercase tracking-wide text-muted">Sound</h2>

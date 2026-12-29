@@ -2,7 +2,8 @@
 
 // Pieces around a run: the header, boss banner and
 // timer, and the end-of-level panels.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Icon } from "./Icon";
 import { motion, useReducedMotion } from "motion/react";
 import { getBoss, LEVEL_KINDS, type BossId, type LevelKind, type Reward, type RunSummary } from "@wr/engine";
 import { ActionButton, CountUp } from "./shared";
@@ -30,17 +31,22 @@ interface HeaderProps {
 
 function Coins({ value }: { value: number }) {
   const reduced = useReducedMotion();
+  const [inspect, setInspect] = useState(false);
   const [balance, setBalance] = useState({ value, delta: 0 });
   if (balance.value !== value) setBalance({ value, delta: value - balance.value });
   return (
-    <span className="relative rounded-lg bg-surface px-2 py-1.5 font-semibold whitespace-nowrap tabular-nums sm:px-3" aria-label={`Coins: ${value}`}>
-      ◎ {reduced ? value : <CountUp value={value} />}
-      {!!balance.delta && !reduced && (
+    <button data-balance aria-pressed={inspect} onClick={() => setInspect(!inspect)} onBlur={() => setInspect(false)}
+      className="relative inline-flex items-center gap-1 rounded-lg bg-surface px-2 py-1.5 font-semibold whitespace-nowrap tabular-nums sm:px-3" aria-label={`Coins: ${value}`}>
+      <Icon name="coin" size={17} /> {reduced ? value : <CountUp value={value} />}
+      {inspect && <span className="absolute top-full left-1/2 z-30 mt-2 w-44 -translate-x-1/2 rounded-lg bg-text p-2 text-xs whitespace-normal text-bg">
+        Spend coins on shop offers, rerolls and tile removal.
+      </span>}
+      {!inspect && !!balance.delta && !reduced && (
         <span key={value} aria-hidden className={`bonus-float pointer-events-none absolute inset-x-0 top-1 text-center text-sm font-bold ${balance.delta > 0 ? "text-amber-700 dark:text-amber-400" : "text-bad"}`}>
           {balance.delta > 0 ? "+" : "−"}{Math.abs(balance.delta)}
         </span>
       )}
-    </span>
+    </button>
   );
 }
 
@@ -93,7 +99,7 @@ function MuteButton() {
       title={sound ? "Mute sound" : "Unmute sound"}
       className="grid h-9 w-9 place-items-center rounded-lg bg-surface text-base"
     >
-      {sound ? "🔊" : "🔇"}
+      <Icon name={sound ? "sound" : "mute"} />
     </button>
   );
 }
@@ -109,8 +115,9 @@ export function BossBanner({ boss, timeLimitSeconds, onTimeout }: BossBannerProp
   const timersOn = useGame((s) => s.save.settings.bossTimeLimits);
   const timed = timeLimitSeconds !== null;
   return (
-    <section className="flex items-center justify-between gap-3 rounded-xl border-2 border-bad/50 bg-bad/10 px-4 py-3">
-      <div>
+    <section className="boss-entry flex items-center gap-3 rounded-xl border-2 border-bad/50 bg-bad/10 px-4 py-3">
+      <span className="text-bad"><Icon name="boss" size={26} /></span>
+      <div className="flex-1">
         <div className="text-xs font-bold uppercase tracking-wide text-bad">Boss · {name}</div>
         <div className="text-sm">
           {timed && !timersOn ? "Time limit is off in Settings. No countdown this level." : description}
@@ -149,6 +156,7 @@ function BossTimer({ limit, onTimeout }: { limit: number; onTimeout(): void }) {
 }
 
 interface ClearedPanelProps {
+  celebrate: boolean;
   kind: LevelKind;
   score: number;
   targetScore: number;
@@ -160,14 +168,37 @@ interface ClearedPanelProps {
   children?: React.ReactNode;
 }
 
-export function ClearedPanel({ kind, score, targetScore, reward, leftoverLabel, isFinal, onContinue, children }: ClearedPanelProps) {
+export function ClearedPanel({ celebrate, kind, score, targetScore, reward, leftoverLabel, isFinal, onContinue, children }: ClearedPanelProps) {
+  const reduced = useReducedMotion();
+  const animate = celebrate && !reduced;
+  const earned = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const origin = earned.current;
+    const balance = origin?.closest("main")?.querySelector("[data-balance]");
+    if (!animate || !origin || !balance || !reward.total) return;
+    const timer = window.setTimeout(() => {
+      const a = origin.getBoundingClientRect(), b = balance.getBoundingClientRect();
+      origin.animate([
+        { opacity: 1, transform: "none" },
+        { opacity: 0, transform: `translate(${b.left - a.left}px, ${b.top - a.top}px) scale(.65)` },
+      ], { duration: 470, easing: "ease-in" });
+    }, 490);
+    return () => window.clearTimeout(timer);
+  }, [animate, reward.total]);
   return (
-    <motion.section {...panelMotion} className="rounded-xl bg-good/15 p-4" role="status">
-      <div className="text-center text-lg font-bold">{KIND_LABEL[kind]} level cleared!</div>
+    <motion.section {...panelMotion} className="relative rounded-xl bg-good/15 p-4" role="status">
+      {animate && Array.from({ length: 16 }, (_, i) => (
+        <motion.i aria-hidden key={i} className="pointer-events-none absolute top-1/3 h-2 w-1 rounded-sm"
+          style={{ left: `${16 + i * 4.5}%`, background: ["var(--good)", "var(--accent)", "#dc9c27"][i % 3] }}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: [0, 1, 0], x: (i - 8) * 5, y: [0, -55 - (i * 43) % 92, 30], rotate: 295 }}
+          transition={{ duration: 0.97, delay: i % 4 * 0.03 }} />
+      ))}
+      <div className="text-center text-lg font-bold text-good"><Icon name="check" /> {KIND_LABEL[kind]} level cleared!</div>
       <div className="mt-1 text-center text-sm text-muted">
         {score} / {targetScore} points
       </div>
-      <dl className="mx-auto mt-3 grid max-w-xs grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm tabular-nums">
+      <dl className={`mx-auto mt-3 grid max-w-xs grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm tabular-nums ${animate ? "reward-tally" : ""}`}>
         <dt>Cleared</dt>
         <dd>◎ {reward.clear}</dd>
         <dt>{leftoverLabel}</dt>
@@ -183,7 +214,12 @@ export function ClearedPanel({ kind, score, targetScore, reward, leftoverLabel, 
           </>
         )}
         <dt className="border-t border-tile-border pt-1 font-semibold">Earned</dt>
-        <dd className="border-t border-tile-border pt-1 font-semibold">◎ {reward.total}</dd>
+        <dd className="relative border-t border-tile-border pt-1 font-semibold">
+          ◎ {animate ? <CountUp value={reward.total} from={0} /> : reward.total}
+          <span ref={earned} aria-hidden className="pointer-events-none absolute top-1 left-0 text-amber-700 opacity-0 dark:text-amber-400">
+            <Icon name="coin" size={20} />
+          </span>
+        </dd>
       </dl>
       {children}
       <div className="mt-3 flex justify-center">

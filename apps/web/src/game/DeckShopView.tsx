@@ -24,6 +24,7 @@ import {
 } from "@wr/engine";
 import { ConsumableBar, RARITY_STYLE, RelicBar } from "./Inventory";
 import { ActionButton, MOD_STYLE, TileText } from "./shared";
+import { Icon } from "./Icon";
 
 /** "Gold: Its points count double." for upgraded tiles, nothing for plain ones. */
 function modLine(spec: TileSpec) {
@@ -51,7 +52,7 @@ function OfferBody({ offer }: { offer: DeckShopOffer }) {
   switch (offer.kind) {
     case "relic": {
       const r = getRelic(offer.id);
-      return <Body title={r.name} tag={r.rarity} text={r.description} />;
+      return <Body title={<><Icon name={{ relic: r.id }} /> {r.name}</>} tag={r.rarity} text={r.description} />;
     }
     case "tile":
       // Stacked so three fit across a phone.
@@ -73,7 +74,7 @@ function OfferBody({ offer }: { offer: DeckShopOffer }) {
   }
 }
 
-function Body({ title, tag, text }: { title: string; tag: string; text: string }) {
+function Body({ title, tag, text }: { title: React.ReactNode; tag: string; text: string }) {
   return (
     <>
       <div className="flex items-baseline justify-between gap-2">
@@ -202,7 +203,7 @@ export function DeckShopView({ run, act }: { run: DeckRunState; act(action: Deck
   const nextBoss = nextIsBoss ? bossForRound(run.seed, run.round, run.config.excludedBosses) : null;
 
   return (
-    <section className="flex flex-col gap-4" aria-label="Shop">
+    <section className="level-entry flex flex-col gap-4" aria-label="Shop">
       {purchase && (
         <span key={purchase.key} ref={flight} aria-hidden
           style={{ left: purchase.from.left + purchase.from.width / 2, top: purchase.from.top + purchase.from.height / 2 }}

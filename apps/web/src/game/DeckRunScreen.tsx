@@ -25,6 +25,7 @@ import { ConsumableBar, RelicBar } from "./Inventory";
 import { ActionButton, CountUp, FACE_DOWN_STYLE, FoundList, MOD_LABEL, MOD_STYLE, TileText, formatBreakdown } from "./shared";
 import { BossBanner, ClearedPanel, RunHeader, RunSummaryPanel } from "./RunChrome";
 import { useGame } from "./store";
+import { Icon } from "./Icon";
 
 const REJECTION_TEXT: Record<HandRejectReason, string> = {
   empty: "Pick some tiles first.",
@@ -58,6 +59,15 @@ export function DeckRunScreen({ run, duel }: { run: DeckRunState; duel?: {
   }, [level, run.phase, game.ctx]);
   const result = run.history.at(-1);
   const kind = deckLevelKind(run);
+  const [resumedClear] = useState(run.phase === "cleared" ? run.history.length : null);
+  const previousPhase = useRef(run.phase);
+  useLayoutEffect(() => {
+    // A purchase near the bottom of the shop can leave the next boss offscreen.
+    if (!duel?.watching && previousPhase.current !== run.phase && (run.phase === "level" || run.phase === "cleared")) {
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
+    previousPhase.current = run.phase;
+  }, [run.phase, duel?.watching]);
 
   return (
     <main className="mx-auto flex max-w-xl flex-col gap-4 px-4 pt-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
@@ -86,6 +96,7 @@ export function DeckRunScreen({ run, duel }: { run: DeckRunState; duel?: {
           )}
           {run.phase === "cleared" && result?.reward && (
             <ClearedPanel
+              celebrate={resumedClear !== run.history.length}
               kind={kind}
               score={result.score}
               targetScore={result.targetScore}
@@ -162,6 +173,15 @@ function HandView({ level, estimate, interactive, dispatch }: HandViewProps) {
 
   const { selected, hand, hidden, tiles, score, targetScore, lastRejection, config } = level;
   const progress = Math.min(1, score / targetScore);
+  const [info, setInfo] = useState<string | null>(null);
+  function resource(name: "play" | "trash" | "stack", label: string, description: string) {
+    return (
+      <button className="flex items-center justify-end gap-1.5 uppercase aria-pressed:text-accent"
+        aria-pressed={info === description} onClick={() => setInfo(info === description ? null : description)}>
+        <Icon name={name} size={15} /> {label}
+      </button>
+    );
+  }
   const anyHidden = selected.some((id) => hidden.includes(id));
   const preview = anyHidden
     ? selected.map((id) => (hidden.includes(id) ? "??" : spellTiles(tiles, [id]))).join("")
@@ -218,7 +238,7 @@ function HandView({ level, estimate, interactive, dispatch }: HandViewProps) {
             : ""}
       </div>
 
-      <section className="relative rounded-xl bg-surface p-4 shadow-sm" aria-label="Level status">
+      <section className="level-entry relative rounded-xl bg-surface p-4 shadow-sm" aria-label="Level status">
         <div className="flex items-start justify-between gap-3">
           <div>
             <div className="text-xs uppercase tracking-wide text-muted">Score</div>
@@ -226,21 +246,24 @@ function HandView({ level, estimate, interactive, dispatch }: HandViewProps) {
               <span ref={scoreNumber} className="inline-block origin-left">
                 {reduced ? score : <CountUp value={score} />}
               </span>{" "}
-              <span className="text-lg font-medium text-muted">/ {targetScore}</span>
+              <span className="text-lg font-medium text-muted">/ {reduced ? targetScore :
+                <CountUp value={targetScore} from={level.played.length ? targetScore : 0} />}</span>
             </div>
           </div>
           <div className="grid grid-cols-[auto_auto] items-center gap-x-2 gap-y-1 text-right text-xs uppercase tracking-wide text-muted">
-            <span>Plays</span>
+            {resource("play", "Plays", "Each valid word uses one play. Reach the target before your plays run out.")}
             <Pips count={level.playsLeft} total={Math.max(config.plays, level.playsLeft)} className="bg-accent" label="plays left" />
-            <span>Discards</span>
+            {resource("trash", "Discards", level.boss === "single-use" ? "This boss prevents discards." :
+              `Replace up to ${config.discardSize} selected tiles without using a play.`)}
             <Pips count={level.discardsLeft} total={Math.max(config.discards, level.discardsLeft)} className="bg-sky-500" label="discards left" />
-            <span>Deck</span>
+            {resource("stack", "Deck", "The draw pile supplies replacement tiles. Open Draw pile below to see what remains.")}
             <span className="text-sm font-semibold normal-case text-text tabular-nums">{level.drawPile.length} left</span>
           </div>
         </div>
+        {info && <p className="mt-2 text-xs text-muted" role="status">{info}</p>}
         <div className="relative mt-3 h-2 rounded-full bg-surface-2">
           <motion.div
-            className={`h-full rounded-full ${progress >= 1 ? "bg-good" : "bg-accent"}`}
+            className={`h-full rounded-full ${progress >= 1 ? "bg-good shadow-[0_0_10px_var(--good)]" : "bg-accent"}`}
             initial={false}
             animate={{ width: `${progress * 100}%` }}
             transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 160, damping: 23 }}
@@ -378,7 +401,7 @@ function HandTile({
       layout
       layoutId={`tile-${id}`}
       initial={reduced ? false : { opacity: 0, y: 16 }}
-      animate={{ opacity: 1, y: 0, transition: { delay: drawIndex * 0.018, duration: 0.2, ease: "easeOut" } }}
+      animate={{ opacity: 1, y: 0, transition: { delay: drawIndex * (level.spent.length ? 0.018 : 0.045), duration: 0.2, ease: "easeOut" } }}
       transition={{ type: "spring", stiffness: 480, damping: 32 }}
       whileHover={interactive && !reduced ? { y: -3 } : undefined}
       whileTap={interactive && !reduced ? { scale: 0.96, y: 0 } : undefined}

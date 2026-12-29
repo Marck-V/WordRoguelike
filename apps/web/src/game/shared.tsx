@@ -32,9 +32,9 @@ export function formatBreakdown(score: ScoreBreakdown): string {
 }
 
 /** Animates from whatever is currently shown to `value`, always landing exactly on it. */
-export function CountUp({ value }: { value: number }) {
-  const [shown, setShown] = useState(value);
-  const shownRef = useRef(value);
+export function CountUp({ value, from = value }: { value: number; from?: number }) {
+  const [shown, setShown] = useState(from);
+  const shownRef = useRef(from);
   useEffect(() => {
     const update = (v: number) => {
       shownRef.current = Math.round(v);
