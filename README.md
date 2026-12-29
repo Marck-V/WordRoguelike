@@ -2,7 +2,15 @@
 
 A browser word game with a roguelike run structure. You build a deck of word-fragment tiles (`ing`, `re`, `tion`…), draw a hand of 8, and chain 1–4 tiles into words to hit a score target before your plays run out. Discard to fish for better tiles. Clear levels to earn coins, then shape your deck in the shop: buy tiles, packs, relics and consumables, or pay to cut tiles. Survive four rounds of small, big and boss levels.
 
-Single-player runs entirely in the browser: scoring and saves need no server. The daily run has a leaderboard: the server replays each player's run with the same engine to score it. Head-to-head is planned.
+Single-player runs entirely in the browser. The server verifies daily leaderboard scores and runs private two-player Classic Duels.
+
+## Classic Duel
+
+Choose **Head-to-head**, create a room and share its link or eight-character code. Use two different browser profiles when testing locally. Both players ready up and play independently from the same seed and starter deck. The timed boss is excluded. Most levels cleared wins, then highest total score. Equal results draw regardless of time.
+
+The server applies each player's moves with the deck reducer. Opponents see progress every few seconds and can spectate after their own run ends. Disconnecting leaves the match open. Rejoin from recent duels in the same browser to resume from the last acknowledged move. Forfeiting awards the other player a win. Both rematch buttons lead to the same fresh room.
+
+Run `npm run db:migrate` with the target database configured before deploying this update. The migration adds the duels table and indexes. Without a database, local rooms last only for the lifetime of the dev server.
 
 ## Getting started
 
@@ -115,4 +123,4 @@ Without `DATABASE_URL`, the API uses an in-memory store, so `npm run dev` works 
 
 ## Roadmap
 
-1. ~~Engine foundation~~ · 2. ~~Playable level~~ · 3. ~~Run loop~~ · 4. ~~Shop and relics~~ · 5. ~~Boss levels~~ · 6. ~~Local saves~~ · 7. Offline PWA · 8. ~~Polish~~ · 9. ~~Daily challenge~~ · 10. ~~Daily leaderboard~~ (not deployed yet) · 11. Head-to-head
+1. ~~Engine foundation~~ · 2. ~~Playable level~~ · 3. ~~Run loop~~ · 4. ~~Shop and relics~~ · 5. ~~Boss levels~~ · 6. ~~Local saves~~ · 7. Offline PWA · 8. ~~Polish~~ · 9. ~~Daily challenge~~ · 10. ~~Daily leaderboard~~ (not deployed yet) · 11. ~~Classic Duel~~

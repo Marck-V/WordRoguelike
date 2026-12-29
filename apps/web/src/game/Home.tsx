@@ -7,11 +7,13 @@ import type { RunRecord } from "@/persistence/types";
 import { DailyCard, DailyLeaderboard, NamePrompt } from "./Daily";
 import { ActionButton } from "./shared";
 import { useGame } from "./store";
+import { Duel } from "./Duel";
 
-type View = "menu" | "decks" | "stats" | "settings" | "leaderboard";
+type View = "menu" | "decks" | "stats" | "settings" | "leaderboard" | "duel";
 
 export function Home() {
-  const [view, setView] = useState<View>("menu");
+  const [view, setView] = useState<View>(() => new URLSearchParams(location.search).has("duel") ? "duel" : "menu");
+  if (view === "duel") return <Duel home={() => setView("menu")} />;
   return (
     <main className="mx-auto flex min-h-dvh max-w-xl flex-col gap-6 px-4 py-10">
       {view === "menu" && <Menu onView={setView} />}
@@ -36,6 +38,7 @@ function Menu({ onView }: { onView(view: View): void }) {
 
       <div className="flex w-full max-w-xs flex-col gap-2">
         <DailyCard onLeaderboard={() => onView("leaderboard")} />
+        <ActionButton onClick={() => onView("duel")}>Head-to-head · Classic Duel</ActionButton>
         {active && (
           <button onClick={continueRun} className="rounded-xl bg-accent px-6 py-3 text-lg font-semibold text-white">
             Continue run

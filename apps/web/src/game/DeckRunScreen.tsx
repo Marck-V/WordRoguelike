@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { motion, useReducedMotion } from "motion/react";
+import { PlayedTile, SparkBurst } from "./PlayEffects";
 import {
   deckLevelKind,
   handWordPaths,
@@ -35,8 +36,14 @@ const REJECTION_TEXT: Record<HandRejectReason, string> = {
   "no-peeks": "No flips left before your next play.",
 };
 
-export function DeckRunScreen({ run }: { run: DeckRunState }) {
-  const { startRun, goHome, actDeck, playingDaily, daily } = useGame();
+export function DeckRunScreen({ run, duel }: { run: DeckRunState; duel?: {
+  actDeck(action: import("@wr/engine").DeckRunAction): void;
+  goHome(): void;
+  watching: boolean;
+} }) {
+  const game = useGame();
+  const { startRun, playingDaily, daily } = game;
+  const { goHome, actDeck } = duel ?? game;
   const dailyRecord = playingDaily ? daily : null;
   const dispatch = useCallback((action: HandLevelAction) => actDeck({ type: "level", action }), [actDeck]);
   const onTimeout = useCallback(() => dispatch({ type: "timeout" }), [dispatch]);
@@ -87,7 +94,7 @@ export function DeckRunScreen({ run }: { run: DeckRunState }) {
               summary={summarizeDeckRun(run)}
               rounds={run.config.rounds}
               onHome={goHome}
-              onNewRun={dailyRecord ? undefined : () => startRun(run.starterDeck)}
+              onNewRun={dailyRecord || duel ? undefined : () => startRun(run.starterDeck)}
             >
               {dailyRecord ? (
                 <DailyResult record={dailyRecord} />
@@ -96,7 +103,7 @@ export function DeckRunScreen({ run }: { run: DeckRunState }) {
               )}
             </RunSummaryPanel>
           )}
-          <HandView level={run.level} interactive={run.phase === "level"} dispatch={dispatch} />
+          <HandView level={run.level} interactive={!duel?.watching && run.phase === "level"} dispatch={dispatch} />
           <ConsumableBar
             items={run.consumables}
             slots={run.config.shop.consumableSlots}
@@ -105,7 +112,7 @@ export function DeckRunScreen({ run }: { run: DeckRunState }) {
           <FoundList found={run.level.played} />
           <DrawPile level={run.level} />
           {/* The debug panel lists every word in the hand, which would hand out answers in the daily. */}
-          {!dailyRecord && <DeckDebugPanel run={run} />}
+          {!dailyRecord && !duel && <DeckDebugPanel run={run} />}
         </>
       )}
     </main>
@@ -166,6 +173,38 @@ function HandView({ level, interactive, dispatch }: HandViewProps) {
   const canDiscard = interactive && selected.length > 0 && selected.length <= config.discardSize && level.discardsLeft > 0;
   const canPlay = interactive && selected.length > 0 && selected.length <= config.tileMult.length - 1;
   const last = level.played.at(-1);
+  const reduced = useReducedMotion();
+  const count = level.played.length;
+  const previous = useRef(count);
+  const scoreNumber = useRef<HTMLSpanElement>(null);
+  const breaking = last?.tileIds.some((id) => level.destroyed.includes(id));
+  const delay = breaking ? 0.29 : 0;
+  const [effect, setEffect] = useState<number | null>(null);
+  const [showSpent, setShowSpent] = useState(false);
+  useLayoutEffect(() => {
+    if (selected.length) setShowSpent(false);
+  }, [selected.length]);
+  // A resumed run or a fresh network snapshot of the same play must not replay effects.
+  useLayoutEffect(() => {
+    const played = count > previous.current;
+    previous.current = count;
+    if (!played || reduced) {
+      setEffect(null);
+      return;
+    }
+    setEffect(count);
+    setShowSpent(true);
+    const pulse = scoreNumber.current?.animate(
+      { transform: ["scale(1)", "scale(1.08)", "scale(1)"] },
+      { duration: 300, delay: delay * 1000, easing: "ease-out" },
+    );
+    const timer = window.setTimeout(() => setEffect(null), 1050);
+    return () => {
+      pulse?.cancel();
+      window.clearTimeout(timer);
+    };
+  }, [count, reduced, delay]);
+  const feedback = effect === count ? last : undefined;
 
   return (
     <>
@@ -182,7 +221,10 @@ function HandView({ level, interactive, dispatch }: HandViewProps) {
           <div>
             <div className="text-xs uppercase tracking-wide text-muted">Score</div>
             <div className="text-3xl font-bold tabular-nums">
-              <CountUp value={score} /> <span className="text-lg font-medium text-muted">/ {targetScore}</span>
+              <span ref={scoreNumber} className="inline-block origin-left">
+                {reduced ? score : <CountUp value={score} />}
+              </span>{" "}
+              <span className="text-lg font-medium text-muted">/ {targetScore}</span>
             </div>
           </div>
           <div className="grid grid-cols-[auto_auto] items-center gap-x-2 gap-y-1 text-right text-xs uppercase tracking-wide text-muted">
@@ -194,33 +236,28 @@ function HandView({ level, interactive, dispatch }: HandViewProps) {
             <span className="text-sm font-semibold normal-case text-text tabular-nums">{level.drawPile.length} left</span>
           </div>
         </div>
-        <div className="mt-3 h-2 overflow-hidden rounded-full bg-surface-2">
+        <div className="relative mt-3 h-2 rounded-full bg-surface-2">
           <motion.div
-            className={`h-full ${progress >= 1 ? "bg-good" : "bg-accent"}`}
+            className={`h-full rounded-full ${progress >= 1 ? "bg-good" : "bg-accent"}`}
             initial={false}
             animate={{ width: `${progress * 100}%` }}
-            transition={{ type: "spring", stiffness: 120, damping: 20 }}
+            transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 160, damping: 23 }}
           />
+          {feedback && progress >= 1 && <SparkBurst key={count} delay={delay + 0.28} />}
         </div>
-        <AnimatePresence>
-          {last && (
-            <motion.div
-              key={level.played.length}
-              aria-hidden
-              initial={{ opacity: 0, y: 8, scale: 0.9 }}
-              animate={{ opacity: 1, y: -6, scale: 1 }}
-              exit={{ opacity: 0, y: -20 }}
-              transition={{ duration: 0.35 }}
-              className={`pointer-events-none absolute left-24 top-2 rounded-md px-2 py-0.5 text-sm font-bold text-white shadow ${
-                last.score.total < 0 ? "bg-bad" : "bg-good"
-              }`}
-            >
-              {last.score.total >= 0 ? "+" : ""}
-              {last.score.total}
-              <span className="ml-1 font-normal opacity-90">{formatBreakdown(last.score)}</span>
-            </motion.div>
-          )}
-        </AnimatePresence>
+        {feedback && (
+          <motion.div
+            key={count}
+            aria-hidden
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: [0, 1, 1, 0], y: [8, 0, -4, -18] }}
+            transition={{ delay, duration: 0.72, times: [0, 0.14, 0.6, 1] }}
+            className={`pointer-events-none absolute left-20 top-2 text-base font-bold ${feedback.score.total < 0 ? "text-bad" : "text-good"}`}
+          >
+            {feedback.score.total >= 0 ? "+" : ""}
+            {feedback.score.total}
+          </motion.div>
+        )}
       </section>
 
       <motion.section
@@ -233,6 +270,10 @@ function HandView({ level, interactive, dispatch }: HandViewProps) {
         <div className="flex w-full justify-center gap-2">
           {Array.from({ length: Math.max(config.tileMult.length - 1, selected.length) }, (_, slot) => {
             const id = selected[slot];
+            const spent = feedback?.tileIds[slot];
+            if (showSpent && selected.length === 0 && spent !== undefined) {
+              return <PlayedTile key={`${count}-${spent}`} tile={tiles[spent]!} broken={level.destroyed.includes(spent)} delay={delay} />;
+            }
             return id === undefined ? (
               <div key={`empty-${slot}`} className="h-16 w-1/5 max-w-20 rounded-lg border-2 border-dashed border-tile-border/60" aria-hidden />
             ) : (
@@ -243,6 +284,8 @@ function HandView({ level, interactive, dispatch }: HandViewProps) {
         <div className="text-sm text-muted">
           {lastRejection ? (
             <span className="text-bad">{REJECTION_TEXT[lastRejection]}</span>
+          ) : !selected.length && showSpent && feedback ? (
+            <span className="font-semibold">{feedback.word.toUpperCase()} · {formatBreakdown(feedback.score)}</span>
           ) : selected.length === 0 ? (
             "Pick tiles to play a word, or to discard"
           ) : (
@@ -266,12 +309,12 @@ function HandView({ level, interactive, dispatch }: HandViewProps) {
       </motion.section>
 
       <section className={`grid gap-2 ${hand.length > 8 ? "grid-cols-5" : "grid-cols-4"}`} aria-label="Hand">
-        {hand.map((id) =>
+        {hand.map((id, index) =>
           // A selected tile has moved up to the word; its place stays open until it is put back or played.
           selected.includes(id) ? (
             <div key={id} className="h-16 rounded-lg border-2 border-dashed border-tile-border/60" aria-hidden />
           ) : (
-            <HandTile key={id} id={id} level={level} interactive={interactive} position={-1} dispatch={dispatch} />
+            <HandTile key={id} id={id} level={level} interactive={interactive} position={-1} dispatch={dispatch} drawIndex={index} />
           ),
         )}
       </section>
@@ -301,17 +344,20 @@ function HandTile({
   interactive,
   position,
   dispatch,
+  drawIndex = 0,
   className = "",
 }: {
   id: number;
   level: HandLevelState;
   interactive: boolean;
   position: number;
+  drawIndex?: number;
   dispatch(action: HandLevelAction): void;
   className?: string;
 }) {
   const tile = level.tiles[id]!;
   const inWord = position >= 0;
+  const reduced = useReducedMotion();
   const faceDown = level.hidden.includes(id);
   const label = [
     faceDown ? "Face-down tile" : tile.mod === "wildcard" ? `Wild tile, ${tile.text.length} letters, 0 points` : `Tile ${tile.text}, ${tilePoints(tile)} points`,
@@ -324,18 +370,29 @@ function HandTile({
     <motion.button
       layout
       layoutId={`tile-${id}`}
-      initial={{ opacity: 0, y: 16 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ type: "spring", stiffness: 400, damping: 30 }}
-      whileTap={interactive ? { scale: 0.92 } : undefined}
+      initial={reduced ? false : { opacity: 0, y: 16 }}
+      animate={{ opacity: 1, y: 0, transition: { delay: drawIndex * 0.018, duration: 0.2, ease: "easeOut" } }}
+      transition={{ type: "spring", stiffness: 480, damping: 32 }}
+      whileHover={interactive && !reduced ? { y: -3 } : undefined}
+      whileTap={interactive && !reduced ? { scale: 0.96, y: 0 } : undefined}
       onClick={() => dispatch(inWord ? { type: "deselect", tileId: id } : { type: "select", tileId: id })}
       disabled={!interactive}
       aria-label={label}
       className={`relative h-16 w-full rounded-lg border-2 text-lg font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${className} ${
         faceDown ? FACE_DOWN_STYLE : tile.mod ? MOD_STYLE[tile.mod] : "border-tile-border bg-tile"
-      } ${inWord ? "shadow-md ring-2 ring-accent" : "hover:border-accent"}`}
+      } ${inWord ? "shadow-md ring-2 ring-accent" : "shadow-[0_2px_0_var(--tile-border)] enabled:hover:border-accent"}`}
     >
       <TileText tile={tile} faceDown={faceDown} />
+      {!reduced && !faceDown && !inWord && tile.mod === "gold" && (
+        <span aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden rounded-md">
+          <motion.span
+            className="absolute inset-0 bg-linear-110 from-transparent via-white/50 to-transparent"
+            initial={{ x: "-110%" }}
+            animate={{ x: "110%" }}
+            transition={{ delay: 0.22, duration: 0.6, ease: "easeInOut" }}
+          />
+        </span>
+      )}
       {!faceDown && <span className="absolute bottom-0.5 right-1 text-[10px] font-medium text-muted tabular-nums">{tilePoints(tile)}</span>}
     </motion.button>
   );

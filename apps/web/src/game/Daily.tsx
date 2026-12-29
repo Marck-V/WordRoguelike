@@ -86,7 +86,7 @@ export function DailyCard({ onLeaderboard }: { onLeaderboard(): void }) {
 }
 
 /** Asks for a display name and creates this browser's leaderboard identity. */
-export function NamePrompt({ onDone, onCancel, rename }: { onDone(): void; onCancel(): void; rename?: boolean }) {
+export function NamePrompt({ onDone, onCancel, rename, duel }: { onDone(): void; onCancel(): void; rename?: boolean; duel?: boolean }) {
   const { player, registerPlayer, renamePlayer } = useGame();
   const [name, setName] = useState(rename ? (player?.name ?? "") : "");
   const [error, setError] = useState<string | null>(null);
@@ -104,7 +104,7 @@ export function NamePrompt({ onDone, onCancel, rename }: { onDone(): void; onCan
   return (
     <form onSubmit={submit} className="flex flex-col gap-2 text-left">
       <label htmlFor="player-name" className="text-sm font-semibold">
-        {rename ? "Change your leaderboard name" : "Pick a name for the leaderboard"}
+        {rename ? "Change your leaderboard name" : duel ? "Pick your duel and leaderboard name" : "Pick a name for the leaderboard"}
       </label>
       <input
         id="player-name"
@@ -120,7 +120,7 @@ export function NamePrompt({ onDone, onCancel, rename }: { onDone(): void; onCan
       <div className="flex gap-2">
         <ActionButton onClick={onCancel}>Cancel</ActionButton>
         <button type="submit" disabled={busy} className="h-11 flex-1 rounded-lg bg-accent px-4 font-semibold text-white disabled:opacity-60">
-          {busy ? "Saving…" : rename ? "Save" : "Start daily"}
+          {busy ? "Saving…" : rename ? "Save" : duel ? "Continue" : "Start daily"}
         </button>
       </div>
     </form>
