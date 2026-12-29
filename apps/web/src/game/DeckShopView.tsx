@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { motion } from "motion/react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { motion, useReducedMotion } from "motion/react";
 import {
   bossForRound,
   DECK_CONSUMABLES,
@@ -24,8 +24,6 @@ import {
 } from "@wr/engine";
 import { ConsumableBar, RARITY_STYLE, RelicBar } from "./Inventory";
 import { ActionButton, MOD_STYLE, TileText } from "./shared";
-
-const NO_TRIGGERS = new Set<string>();
 
 /** "Gold: Its points count double." for upgraded tiles, nothing for plain ones. */
 function modLine(spec: TileSpec) {
@@ -106,11 +104,48 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
 
 type Slot = { offer: DeckShopOffer | null; index: number };
 
+type Purchase = { label: string; from: DOMRect; target: "deck" | "items"; key: number };
+
 export function DeckShopView({ run, act }: { run: DeckRunState; act(action: DeckRunAction): void }) {
   const shop = run.shop!;
   const { relicSlots, consumableSlots } = run.config.shop;
   const layout = withShopDefaults(run.config.shop);
   const pack = shop.openPack;
+  const reduced = useReducedMotion();
+  const deck = useRef<HTMLDivElement>(null);
+  const items = useRef<HTMLDivElement>(null);
+  const [purchase, setPurchase] = useState<Purchase | null>(null);
+  const purchaseKey = useRef(0);
+
+  function collect(el: HTMLElement, label: string, target: Purchase["target"]) {
+    if (!reduced) setPurchase({ label, target, from: el.getBoundingClientRect(), key: ++purchaseKey.current });
+  }
+
+  // Measure after the pack closes, when the inventory is back in its final position.
+  const flight = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    if (!purchase || !flight.current) return;
+    const target = (purchase.target === "deck" ? deck : items).current!;
+    const to = target.getBoundingClientRect();
+    const from = purchase.from;
+    const x = from.left + from.width / 2;
+    const y = from.top + from.height / 2;
+    const dx = to.left + to.width / 2 - x;
+    const dy = Math.min(window.innerHeight - 12, to.top + 24) - y;
+    const animation = flight.current.animate(
+      [{ transform: "translate(-50%, -50%)" },
+       { transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(.4)`, opacity: 0 }],
+      { duration: 420, easing: "ease-in", fill: "forwards" },
+    );
+    animation.onfinish = () => {
+      target.animate(
+        [{ boxShadow: "0 0 0 2px var(--accent)" }, { boxShadow: "0 0 0 5px transparent" }],
+        { duration: 300, easing: "ease-out" },
+      );
+      setPurchase(null);
+    };
+    return () => animation.cancel();
+  }, [purchase]);
 
   const blocked = (offer: DeckShopOffer): string | null => {
     if (offer.price > run.currency) return `Need ◎${offer.price}`;
@@ -138,19 +173,28 @@ export function DeckShopView({ run, act }: { run: DeckRunState; act(action: Deck
     }
     const reason = blocked(offer);
     return (
-      <div
-        key={index}
+      <motion.div
+        key={`${shop.rerolls}-${index}`}
+        initial={reduced || !shop.rerolls ? false : { opacity: 0, x: 12 }}
+        animate={{ opacity: 1, x: 0 }}
+        transition={{ duration: 0.2, delay: index * 0.04 }}
         className={`flex flex-col justify-between gap-2 rounded-xl border-2 bg-surface ${offer.kind === "tile" ? "p-2" : "p-3"} ${offerStyle(offer)}`}
       >
         <OfferBody offer={offer} />
         <button
-          onClick={() => act({ type: "buy", index })}
+          onClick={(event) => {
+            const el = event.currentTarget.parentElement!;
+            if (offer.kind === "tile") collect(el, tileName(offer), "deck");
+            if (offer.kind === "relic") collect(el, getRelic(offer.id).name, "items");
+            if (offer.kind === "consumable") collect(el, DECK_CONSUMABLES.find(c => c.id === offer.id)!.name, "items");
+            act({ type: "buy", index });
+          }}
           disabled={reason !== null || pack !== null}
           className="h-9 rounded-lg bg-accent px-1 text-sm font-semibold text-white disabled:bg-surface-2 disabled:text-muted"
         >
           {reason ?? `${offer.kind === "pack" ? "Open" : "Buy"} ◎${offer.price}`}
         </button>
-      </div>
+      </motion.div>
     );
   };
 
@@ -159,6 +203,13 @@ export function DeckShopView({ run, act }: { run: DeckRunState; act(action: Deck
 
   return (
     <section className="flex flex-col gap-4" aria-label="Shop">
+      {purchase && (
+        <span key={purchase.key} ref={flight} aria-hidden
+          style={{ left: purchase.from.left + purchase.from.width / 2, top: purchase.from.top + purchase.from.height / 2 }}
+          className="pointer-events-none fixed z-40 rounded-lg border-2 border-tile-border bg-tile px-3 py-2 font-semibold shadow-md">
+          {purchase.label}
+        </span>
+      )}
       <div className="flex items-baseline justify-between">
         <h2 className="text-2xl font-bold">Shop</h2>
         <span className="text-sm text-muted">Every tile you add makes the rest rarer to draw</span>
@@ -174,12 +225,15 @@ export function DeckShopView({ run, act }: { run: DeckRunState; act(action: Deck
         <PackChoice
           name={getPack(shop.openPackId ?? undefined).name}
           pack={pack}
-          onPick={(index) => act({ type: "pick-pack-tile", index })}
+          onPick={(index, el) => {
+            collect(el, tileName(pack[index]!), "deck");
+            act({ type: "pick-pack-tile", index });
+          }}
           onSkip={() => act({ type: "skip-pack" })}
         />
       )}
 
-      <div className={`flex flex-col gap-3 ${pack ? "pointer-events-none opacity-40" : ""}`} aria-hidden={pack ? true : undefined}>
+      <div className={`flex flex-col gap-3 ${pack ? "pointer-events-none opacity-40" : ""}`} inert={!!pack}>
         <SectionLabel>Relics</SectionLabel>
         <div className="grid grid-cols-2 gap-2">{relicSlotsRow.map(renderSlot)}</div>
 
@@ -207,17 +261,17 @@ export function DeckShopView({ run, act }: { run: DeckRunState; act(action: Deck
         </ActionButton>
       </div>
 
-      <DeckList run={run} cutting={pack === null} onCut={(tileId) => act({ type: "remove-tile", tileId })} />
+      <div ref={deck} className="rounded-xl">
+        <DeckList run={run} cutting={pack === null} onCut={(tileId) => act({ type: "remove-tile", tileId })} />
+      </div>
 
-      <div className="flex flex-col gap-2 rounded-xl bg-surface p-3">
+      <div ref={items} className="flex flex-col gap-2 rounded-xl bg-surface p-3">
         <h3 className="text-xs uppercase tracking-wide text-muted">
           Your relics ({run.relics.length}/{relicSlots})
         </h3>
         <RelicBar
           relics={run.relics}
           slots={relicSlots}
-          triggered={NO_TRIGGERS}
-          triggerKey={0}
           onSell={(index) => act({ type: "sell-relic", index })}
           sellPrice={deckSellPrice}
           currency={run.currency}
@@ -229,37 +283,60 @@ export function DeckShopView({ run, act }: { run: DeckRunState; act(action: Deck
   );
 }
 
-function PackChoice({ name, pack, onPick, onSkip }: { name: string; pack: TileSpec[]; onPick(index: number): void; onSkip(): void }) {
+const tileName = (tile: TileSpec) => tile.mod === "wildcard" ? "?".repeat(tile.text.length) : tile.text;
+
+function PackChoice({ name, pack, onPick, onSkip }: {
+  name: string;
+  pack: TileSpec[];
+  onPick(index: number, el: HTMLElement): void;
+  onSkip(): void;
+}) {
+  const [picked, setPicked] = useState<number | null>(null);
+  const panel = useRef<HTMLElement>(null);
+  const reduced = useReducedMotion();
+  useLayoutEffect(() => {
+    panel.current?.scrollIntoView({ block: "nearest", behavior: reduced ? "instant" : "smooth" });
+    panel.current?.focus({ preventScroll: true });
+  }, [reduced]);
   return (
-    <motion.section
-      initial={{ opacity: 0, scale: 0.94 }}
-      animate={{ opacity: 1, scale: 1 }}
-      className="flex flex-col gap-3 rounded-xl border-2 border-violet-500/60 bg-violet-500/10 p-4"
+    <section
+      ref={panel}
+      tabIndex={-1}
+      className="flex scroll-mt-28 flex-col gap-3 rounded-xl border-2 border-violet-500/60 bg-violet-500/10 p-4"
       aria-label={name}
     >
-      <div className="flex items-baseline justify-between">
-        <h3 className="font-bold">{name}: keep one</h3>
-        <button onClick={onSkip} className="text-sm text-muted underline-offset-2 hover:underline">
-          Skip
-        </button>
-      </div>
+      <h3 className="font-bold">{name} · Keep one</h3>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {pack.map((spec, i) => (
-          <motion.button
-            key={`${spec.text}-${i}`}
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0, transition: { delay: i * 0.06 } }}
-            whileTap={{ scale: 0.95 }}
-            onClick={() => onPick(i)}
-            aria-label={`Keep ${spec.mod === "wildcard" ? `a ${spec.text.length}-letter wild tile` : spec.text}, ${tileSpecPoints(spec)} points${spec.mod ? `, ${spec.mod}` : ""}`}
-            className="flex flex-col items-center gap-1 rounded-lg bg-surface p-2 hover:ring-2 hover:ring-accent focus-visible:outline-2 focus-visible:outline-accent"
+          <button
+            key={i}
+            onClick={() => setPicked(i)}
+            aria-pressed={picked === i}
+            aria-label={`Select ${tileName(spec)}, ${tileSpecPoints(spec)} points${spec.mod ? ", " + spec.mod : ""}`}
+            className={`relative rounded-lg focus-visible:outline-2 focus-visible:outline-accent ${
+              picked === i ? "ring-2 ring-good" : "hover:ring-2 hover:ring-accent"
+            }`}
           >
-            <TileFace spec={spec} />
-            <span className="min-h-8 text-center text-[11px] text-muted">{modLine(spec) ?? "Plain tile"}</span>
-          </motion.button>
+            <span aria-hidden className="flip-back absolute inset-0 grid place-items-center rounded-lg border-2 border-tile-border bg-surface-2 text-xl font-bold text-muted"
+              style={{ animationDelay: `${i * 150}ms` }}>?</span>
+            <span className="flip-front flex flex-col items-center gap-1 rounded-lg bg-surface p-2"
+              style={{ animationDelay: `${140 + i * 150}ms` }}>
+              <TileFace spec={spec} />
+              <span className="min-h-8 text-center text-[11px] text-muted">{modLine(spec) ?? "Plain tile"}</span>
+            </span>
+          </button>
         ))}
       </div>
-    </motion.section>
+      <div className="grid grid-cols-2 gap-2">
+        <ActionButton onClick={onSkip}>Skip</ActionButton>
+        <ActionButton primary disabled={picked === null} onClick={() => {
+          const tile = panel.current?.querySelector<HTMLElement>('[aria-pressed="true"]');
+          if (tile && picked !== null) onPick(picked, tile);
+        }}>
+          {picked === null ? "Keep tile" : `Keep ${tileName(pack[picked]!)}`}
+        </ActionButton>
+      </div>
+    </section>
   );
 }
 

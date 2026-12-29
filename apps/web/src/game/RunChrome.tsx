@@ -3,9 +3,9 @@
 // Pieces around a run: the header, boss banner and
 // timer, and the end-of-level panels.
 import { useEffect, useState } from "react";
-import { motion } from "motion/react";
+import { motion, useReducedMotion } from "motion/react";
 import { getBoss, LEVEL_KINDS, type BossId, type LevelKind, type Reward, type RunSummary } from "@wr/engine";
-import { ActionButton } from "./shared";
+import { ActionButton, CountUp } from "./shared";
 import { useGame } from "./store";
 
 export const KIND_LABEL: Record<LevelKind, string> = { small: "Small", big: "Big", boss: "Boss" };
@@ -28,33 +28,47 @@ interface HeaderProps {
   daily?: string;
 }
 
+function Coins({ value }: { value: number }) {
+  const reduced = useReducedMotion();
+  const [balance, setBalance] = useState({ value, delta: 0 });
+  if (balance.value !== value) setBalance({ value, delta: value - balance.value });
+  return (
+    <span className="relative rounded-lg bg-surface px-2 py-1.5 font-semibold whitespace-nowrap tabular-nums sm:px-3" aria-label={`Coins: ${value}`}>
+      ◎ {reduced ? value : <CountUp value={value} />}
+      {!!balance.delta && !reduced && (
+        <span key={value} aria-hidden className={`bonus-float pointer-events-none absolute inset-x-0 top-1 text-center text-sm font-bold ${balance.delta > 0 ? "text-amber-700 dark:text-amber-400" : "text-bad"}`}>
+          {balance.delta > 0 ? "+" : "−"}{Math.abs(balance.delta)}
+        </span>
+      )}
+    </span>
+  );
+}
+
 export function RunHeader({ round, rounds, kindIndex, inShop, currency, onHome, daily }: HeaderProps) {
   const kind = LEVEL_KINDS[kindIndex]!;
   return (
-    <header className="flex items-center justify-between gap-3">
+    <header className={`flex items-center justify-between gap-3 ${inShop ? "sticky top-0 z-30 -mt-4 bg-bg pt-4 pb-2" : ""}`}>
       <div>
         <div className="text-xs uppercase tracking-wide text-muted">
           {daily && <span className="mr-2 rounded bg-violet-600 px-1.5 py-0.5 font-semibold text-white">Daily {daily}</span>}
           Round {round + 1} / {rounds}
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-xl font-bold">
+          <span className="text-lg font-bold sm:text-xl">
             {inShop ? `${KIND_LABEL[kind]} level cleared` : `${KIND_LABEL[kind]} level`}
           </span>
           <span className="flex gap-1" aria-hidden>
             {LEVEL_KINDS.map((k, i) => (
               <span
                 key={k}
-                className={`h-2 w-5 rounded-full ${i < kindIndex ? "bg-good" : i === kindIndex ? "bg-accent" : "bg-surface-2"}`}
+                className={`h-2 w-3 rounded-full sm:w-5 ${i < kindIndex ? "bg-good" : i === kindIndex ? "bg-accent" : "bg-surface-2"}`}
               />
             ))}
           </span>
         </div>
       </div>
-      <div className="flex items-center gap-3">
-        <span className="rounded-lg bg-surface px-3 py-1.5 font-semibold tabular-nums" aria-label="Coins">
-          ◎ {currency}
-        </span>
+      <div className="flex items-center gap-2 sm:gap-3">
+        <Coins value={currency} />
         <MuteButton />
         <button
           onClick={onHome}

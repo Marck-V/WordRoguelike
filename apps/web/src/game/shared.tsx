@@ -10,7 +10,7 @@ import { stepLabel } from "./Inventory";
 export const MOD_STYLE: Record<TileMod, string> = {
   gold: "border-amber-500 bg-amber-400/25",
   glass: "border-cyan-400 bg-cyan-300/15 border-dashed",
-  wildcard: "border-violet-500 bg-violet-400/20",
+  wildcard: "wild-tile border-violet-500 bg-violet-400/20",
   cursed: "border-bad bg-bad/15 text-bad",
 };
 
@@ -89,6 +89,7 @@ export function ActionButton(props: {
   onClick: () => void;
   disabled?: boolean;
   primary?: boolean;
+  ready?: boolean;
   children: React.ReactNode;
 }) {
   return (
@@ -99,7 +100,7 @@ export function ActionButton(props: {
       onClick={props.onClick}
       disabled={props.disabled}
       className={`h-11 rounded-lg px-4 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-40 ${
-        props.primary ? "bg-accent text-white" : "bg-surface-2"
+        props.ready ? "score-preview bg-good text-white dark:text-black" : props.primary ? "bg-accent text-white" : "bg-surface-2"
       }`}
     >
       {props.children}

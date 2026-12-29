@@ -53,6 +53,7 @@
     }
     35% {
       transform: scale(1.12) rotate(-2deg);
+      box-shadow: 0 0 12px var(--accent-soft);
     }
     70% {
       transform: scale(0.97) rotate(1deg);
@@ -61,6 +62,45 @@
       transform: scale(1);
     }
   }
+}
+
+.bonus-float, .flip-back { opacity: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .score-preview { animation: score-ready 220ms ease-out; }
+  .bonus-float { animation: bonus-rise 800ms ease-out both; }
+  .wild-tile {
+    background-image: linear-gradient(115deg, transparent 10%, #a17aee44, #77cfff30, transparent 90%);
+    background-size: 240% 100%;
+    animation: wild-drift 3s ease-in-out infinite alternate;
+  }
+  .curse-pulse { animation: curse-pulse 480ms ease-out; }
+  .flip-back { animation: flip-away 140ms ease-in both; }
+  .flip-front { animation: flip-in 200ms ease-out 140ms backwards; }
+}
+
+@keyframes score-ready {
+  from { scale: .94; }
+  65% { scale: 1.04; }
+}
+@keyframes bonus-rise {
+  0% { opacity: 0; translate: 0 0; }
+  25% { opacity: 1; translate: 0 -17px; }
+  70% { opacity: 1; translate: 0 -22px; }
+  100% { opacity: 0; translate: 0 -35px; }
+}
+@keyframes wild-drift { to { background-position: 100% 0; } }
+@keyframes curse-pulse {
+  from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--bad) 45%, transparent); }
+  to { box-shadow: 0 0 0 10px transparent; }
+}
+@keyframes flip-away {
+  from { opacity: 1; transform: perspective(340px) rotateY(0); }
+  to { opacity: 1; transform: perspective(340px) rotateY(90deg); }
+}
+@keyframes flip-in {
+  from { transform: perspective(340px) rotateY(-90deg); }
+  to { transform: perspective(340px) rotateY(0); }
 }
 
 @media (prefers-reduced-motion: reduce) {

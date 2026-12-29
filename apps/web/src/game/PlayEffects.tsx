@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { tilePoints, type Tile } from "@wr/engine";
+import { BOSS_PARAMS, tilePoints, type Tile } from "@wr/engine";
 import { MOD_STYLE, TileText } from "./shared";
 
 const fractures = [
@@ -55,6 +55,9 @@ export function PlayedTile({ tile, broken, delay }: { tile: Tile; broken: boolea
         )}
       </motion.div>
       {broken && <SparkBurst delay={delay} glass />}
+      {tile.mod === "cursed" && (
+        <span className="bonus-float absolute inset-x-0 top-0 text-center font-bold text-bad">−{BOSS_PARAMS.cursedPenalty}</span>
+      )}
     </div>
   );
 }

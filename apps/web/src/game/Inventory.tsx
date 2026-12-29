@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { DECK_CONSUMABLES, getRelic, type Rarity, type ScoreStep } from "@wr/engine";
 
 export const RARITY_STYLE: Record<Rarity, string> = {
@@ -19,30 +20,35 @@ const SOURCE_LABEL: Record<string, string> = {
 
 /** Human label for a score step, e.g. "Gerund ×1.5 mult". */
 export function stepLabel(step: ScoreStep): string {
+  if (step.kind === "base") return stepValue(step);
   const name = SOURCE_LABEL[step.source] ?? getRelic(step.source).name;
+  return name + " " + stepValue(step);
+}
+
+function stepValue(step: ScoreStep): string {
   switch (step.kind) {
     case "base":
       return `${step.value} base`;
     case "baseTimes":
-      return `${name} ×${step.value} base`;
+      return `×${step.value} base`;
     case "bonus":
-      return `${name} ${step.value < 0 ? "−" : "+"}${Math.abs(step.value)}`;
+      return `${step.value < 0 ? "−" : "+"}${Math.abs(step.value)}`;
     case "multCap":
-      return `${name} cap ×${step.value} mult`;
+      return `cap ×${step.value} mult`;
     case "mult":
-      return `${name} +${step.value} mult`;
+      return `+${step.value} mult`;
     case "multTimes":
-      return `${name} ×${step.value} mult`;
+      return `×${step.value} mult`;
   }
 }
 
 interface RelicBarProps {
   relics: string[];
   slots: number;
-  /** Relics that affected the most recent word. */
-  triggered: ReadonlySet<string>;
+  preview?: readonly ScoreStep[];
+  scored?: readonly ScoreStep[];
   /** Changes whenever a new word is scored, to replay the trigger animation. */
-  triggerKey: number;
+  triggerKey?: number;
   onSell?: (index: number) => void;
   /** Negative when getting rid of the relic costs coins. */
   sellPrice?: (id: string) => number;
@@ -50,7 +56,10 @@ interface RelicBarProps {
   currency?: number;
 }
 
-export function RelicBar({ relics, slots, triggered, triggerKey, onSell, sellPrice, currency = Infinity }: RelicBarProps) {
+export function RelicBar({ relics, slots, preview, scored, triggerKey, onSell, sellPrice, currency = Infinity }: RelicBarProps) {
+  // Ignore the last recorded play on resume. Preserve engine order even when it differs from slot order.
+  const [initialPlay] = useState(triggerKey);
+  const effects = triggerKey === initialPlay ? [] : scored?.filter(s => relics.includes(s.source)) ?? [];
   return (
     // In play, all slots fit one row even on a 375px phone; in the shop, Sell buttons need room to wrap.
     <section aria-label="Relics" className={onSell ? "flex flex-wrap gap-2" : "grid grid-cols-5 gap-1.5"}>
@@ -66,16 +75,24 @@ export function RelicBar({ relics, slots, triggered, triggerKey, onSell, sellPri
           );
         }
         const relic = getRelic(id);
-        const fired = triggered.has(id);
+        const index = effects.findIndex(s => s.source === id);
+        const highlighted = preview?.some(s => s.source === id);
         return (
           <div
-            key={fired ? `${id}-${triggerKey}` : id}
+            key={index >= 0 ? `${id}-${triggerKey}` : id}
             title={relic.description}
+            style={index >= 0 ? { animationDelay: `${index * 200}ms` } : undefined}
             className={`group relative flex items-center justify-center rounded-lg border-2 bg-surface px-1.5 py-1.5 text-center text-[11px] leading-tight font-semibold ${onSell ? "min-w-16 flex-1" : "min-w-0"} ${
               RARITY_STYLE[relic.rarity]
-            } ${fired ? "animate-relic-pop ring-2 ring-accent" : ""}`}
+            } ${index >= 0 ? "animate-relic-pop" : ""} ${highlighted ? "ring-2 ring-accent text-accent" : ""}`}
           >
             {relic.name}
+            {effects.map((step, j) => step.source === id && (
+              <span key={j} aria-hidden style={{ animationDelay: `${j * 200}ms` }}
+                className="bonus-float pointer-events-none absolute inset-x-0 top-0 z-20 rounded bg-surface px-0.5 py-1 text-accent shadow-sm">
+                {stepValue(step)}
+              </span>
+            ))}
             {onSell && sellPrice && (
               <button
                 onClick={() => onSell(i)}

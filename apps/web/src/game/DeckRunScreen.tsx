@@ -48,7 +48,14 @@ export function DeckRunScreen({ run, duel }: { run: DeckRunState; duel?: {
   const dispatch = useCallback((action: HandLevelAction) => actDeck({ type: "level", action }), [actDeck]);
   const onTimeout = useCallback(() => dispatch({ type: "timeout" }), [dispatch]);
   const lastPlay = run.level.played.at(-1);
-  const triggered = useMemo(() => new Set(lastPlay?.score.steps.map((s) => s.source) ?? []), [lastPlay]);
+  const { level } = run;
+  // One engine estimate drives the score, valid-word styling and relic preview.
+  const estimate = useMemo(() => {
+    const { selected, hidden, config, boss } = level;
+    if (run.phase !== "level" || !selected.length || selected.length >= config.tileMult.length) return null;
+    if (selected.some(id => hidden.includes(id)) || (boss === "no-singles" && selected.length === 1)) return null;
+    return bestHandWord(level, selected, game.ctx!.dict);
+  }, [level, run.phase, game.ctx]);
   const result = run.history.at(-1);
   const kind = deckLevelKind(run);
 
@@ -70,7 +77,8 @@ export function DeckRunScreen({ run, duel }: { run: DeckRunState; duel?: {
           <RelicBar
             relics={run.relics}
             slots={run.config.shop.relicSlots}
-            triggered={triggered}
+            preview={estimate?.score.steps}
+            scored={lastPlay?.score.steps}
             triggerKey={run.level.played.length}
           />
           {run.level.boss && run.phase === "level" && (
@@ -103,7 +111,7 @@ export function DeckRunScreen({ run, duel }: { run: DeckRunState; duel?: {
               )}
             </RunSummaryPanel>
           )}
-          <HandView level={run.level} interactive={!duel?.watching && run.phase === "level"} dispatch={dispatch} />
+          <HandView level={level} estimate={estimate} interactive={!duel?.watching && run.phase === "level"} dispatch={dispatch} />
           <ConsumableBar
             items={run.consumables}
             slots={run.config.shop.consumableSlots}
@@ -128,12 +136,12 @@ function lostReason(level: HandLevelState) {
 
 interface HandViewProps {
   level: HandLevelState;
+  estimate: ReturnType<typeof bestHandWord>;
   interactive: boolean;
   dispatch(action: HandLevelAction): void;
 }
 
-function HandView({ level, interactive, dispatch }: HandViewProps) {
-  const dict = useGame((s) => s.ctx!.dict);
+function HandView({ level, estimate, interactive, dispatch }: HandViewProps) {
 
   useEffect(() => {
     if (!interactive) return;
@@ -158,12 +166,6 @@ function HandView({ level, interactive, dispatch }: HandViewProps) {
   const preview = anyHidden
     ? selected.map((id) => (hidden.includes(id) ? "??" : spellTiles(tiles, [id]))).join("")
     : spellTiles(tiles, selected);
-
-  // Score the selection before it's played, so the choice is informed. Face-down tiles stay a mystery.
-  const estimate = useMemo(() => {
-    if (selected.length === 0 || anyHidden || selected.length > config.tileMult.length - 1) return null;
-    return bestHandWord(level, selected, dict);
-  }, [level, selected, tiles, dict, anyHidden, config.tileMult.length]);
 
   const [shakeKey, setShakeKey] = useState(0);
   useEffect(() => {
@@ -277,7 +279,7 @@ function HandView({ level, interactive, dispatch }: HandViewProps) {
             return id === undefined ? (
               <div key={`empty-${slot}`} className="h-16 w-1/5 max-w-20 rounded-lg border-2 border-dashed border-tile-border/60" aria-hidden />
             ) : (
-              <HandTile key={id} id={id} level={level} interactive={interactive} position={slot} dispatch={dispatch} className="w-1/5 max-w-20" />
+              <HandTile key={id} id={id} level={level} interactive={interactive} position={slot} dispatch={dispatch} valid={!!estimate} className="w-1/5 max-w-20" />
             );
           })}
         </div>
@@ -292,11 +294,13 @@ function HandView({ level, interactive, dispatch }: HandViewProps) {
             <>
               <span className="text-lg font-bold text-text">{(estimate?.word ?? preview).toUpperCase()}</span>
               {estimate ? (
-                <span className="ml-2 text-good">
+                <span key={selected.join("-")} className="score-preview ml-2 inline-block text-good">
                   {formatBreakdown(estimate.score)} = <b>{estimate.score.total}</b>
+                  {estimate.score.total >= 30 && <span aria-hidden className="ml-1 text-amber-600 dark:text-amber-400">✦</span>}
                 </span>
               ) : (
-                <span className="ml-2">{anyHidden ? "· face-down tiles hide the word" : "· not a word yet"}</span>
+                <span className="ml-2">{anyHidden ? "· face-down tiles hide the word" :
+                  level.boss === "no-singles" && selected.length === 1 ? "· choose at least two tiles" : "· not a word yet"}</span>
               )}
             </>
           )}
@@ -326,7 +330,7 @@ function HandView({ level, interactive, dispatch }: HandViewProps) {
         <ActionButton onClick={() => dispatch({ type: "discard" })} disabled={!canDiscard}>
           Discard
         </ActionButton>
-        <ActionButton onClick={() => dispatch({ type: "play" })} disabled={!canPlay} primary>
+        <ActionButton onClick={() => dispatch({ type: "play" })} disabled={!canPlay} primary ready={!!estimate}>
           Play
         </ActionButton>
       </section>
@@ -345,6 +349,7 @@ function HandTile({
   position,
   dispatch,
   drawIndex = 0,
+  valid = false,
   className = "",
 }: {
   id: number;
@@ -352,6 +357,7 @@ function HandTile({
   interactive: boolean;
   position: number;
   drawIndex?: number;
+  valid?: boolean;
   dispatch(action: HandLevelAction): void;
   className?: string;
 }) {
@@ -359,6 +365,7 @@ function HandTile({
   const inWord = position >= 0;
   const reduced = useReducedMotion();
   const faceDown = level.hidden.includes(id);
+  const [startedHidden] = useState(faceDown);
   const label = [
     faceDown ? "Face-down tile" : tile.mod === "wildcard" ? `Wild tile, ${tile.text.length} letters, 0 points` : `Tile ${tile.text}, ${tilePoints(tile)} points`,
     !faceDown && tile.mod && MOD_LABEL[tile.mod],
@@ -380,8 +387,9 @@ function HandTile({
       aria-label={label}
       className={`relative h-16 w-full rounded-lg border-2 text-lg font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${className} ${
         faceDown ? FACE_DOWN_STYLE : tile.mod ? MOD_STYLE[tile.mod] : "border-tile-border bg-tile"
-      } ${inWord ? "shadow-md ring-2 ring-accent" : "shadow-[0_2px_0_var(--tile-border)] enabled:hover:border-accent"}`}
+      } ${inWord ? (valid ? "shadow-md ring-2 ring-good" : "shadow-md ring-2 ring-accent") : "shadow-[0_2px_0_var(--tile-border)] enabled:hover:border-accent"}`}
     >
+      {inWord && !faceDown && tile.mod === "cursed" && <span aria-hidden className="curse-pulse pointer-events-none absolute inset-0 rounded-md" />}
       <TileText tile={tile} faceDown={faceDown} />
       {!reduced && !faceDown && !inWord && tile.mod === "gold" && (
         <span aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden rounded-md">
@@ -397,19 +405,23 @@ function HandTile({
     </motion.button>
   );
   // Face-down tiles in the hand get a flip button beside the tile itself (buttons can't nest).
-  if (!faceDown || inWord) return button;
+  if (inWord || !startedHidden) return button;
   const peeks = level.peeksLeft ?? 0;
   return (
     <div className="relative">
-      {button}
-      <button
-        onClick={() => dispatch({ type: "peek", tileId: id })}
-        disabled={!interactive || peeks <= 0}
-        aria-label={`Flip face-down tile (${peeks} flips left)`}
-        className="absolute left-1 top-1 rounded bg-accent px-1 text-[10px] font-bold uppercase text-white disabled:bg-surface-2 disabled:text-muted"
-      >
-        Flip
-      </button>
+      <div className={!faceDown ? "flip-front" : undefined}>{button}</div>
+      {!faceDown ? (
+        <span aria-hidden className={`flip-back pointer-events-none absolute inset-0 grid place-items-center rounded-lg border-2 text-lg font-semibold ${FACE_DOWN_STYLE}`}>?</span>
+      ) : (
+        <button
+          onClick={() => dispatch({ type: "peek", tileId: id })}
+          disabled={!interactive || peeks <= 0}
+          aria-label={`Flip face-down tile (${peeks} flips left)`}
+          className="absolute left-1 top-1 rounded bg-accent px-1 text-[10px] font-bold uppercase text-white disabled:bg-surface-2 disabled:text-muted"
+        >
+          Flip
+        </button>
+      )}
     </div>
   );
 }
